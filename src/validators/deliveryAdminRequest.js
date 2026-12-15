@@ -3,7 +3,6 @@
 // (migrations 002/003) -- an unrecognized value is rejected, never silently
 // ignored or passed through to SQL.
 const { z } = require("zod");
-const { parseBigIntId } = require("./internalHeaders");
 const { parseEmailAddress } = require("../utils/emailAddress");
 
 const EMAIL_STATUSES = ["QUEUED", "PROCESSING", "RETRY_WAIT", "ACCEPTED", "FAILED_TERMINAL", "CANCELLED", "DELIVERY_UNKNOWN"];
@@ -11,15 +10,6 @@ const PRIORITIES = ["critical", "transactional", "bulk"];
 const CONTENT_MODES = ["TEMPLATE", "RAW"];
 const DLQ_STATUSES = ["OPEN", "REDRIVEN", "RESOLVED"];
 const ERROR_CLASSES = ["RETRYABLE", "PERMANENT", "AMBIGUOUS", "POLICY"];
-
-const bigIntIdString = z.string().trim().transform((value, ctx) => {
-    const parsed = parseBigIntId(value);
-    if (!parsed.ok) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `must be a positive integer id (${parsed.reason})` });
-        return z.NEVER;
-    }
-    return parsed.value;
-});
 
 const isoDateTime = z.string().trim().refine((value) => !Number.isNaN(Date.parse(value)), { message: "must be a valid ISO 8601 date/time" });
 
@@ -39,8 +29,6 @@ const buildMessageListQuerySchema = ({ maxLimit }) =>
             content_mode: z.enum(CONTENT_MODES).optional(),
             event_code: z.string().trim().min(1).max(100).optional(),
             template_code: z.string().trim().min(1).max(100).optional(),
-            provider_config_id: bigIntIdString.optional(),
-            sender_identity_id: bigIntIdString.optional(),
             recipient: z
                 .string()
                 .trim()

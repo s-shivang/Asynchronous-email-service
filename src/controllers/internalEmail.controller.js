@@ -33,7 +33,7 @@ const createInternalEmailController = ({ services }) => {
     // req.query is already validated/coerced by validateQuery(buildMessageListQuerySchema)
     // -- page/limit are numbers, every other key present is a known, safe filter.
     const list = async (req, res) => {
-        const { page, limit, status, priority, content_mode: contentMode, event_code: eventCode, template_code: templateCode, provider_config_id: providerConfigId, sender_identity_id: senderIdentityId, recipient, created_from: createdFrom, created_to: createdTo, request_id: requestId, idempotency_key: idempotencyKey } = req.query;
+        const { page, limit, status, priority, content_mode: contentMode, event_code: eventCode, template_code: templateCode, recipient, created_from: createdFrom, created_to: createdTo, request_id: requestId, idempotency_key: idempotencyKey } = req.query;
         const data = await services.query.listInScope({
             tenantId: req.internalContext.tenantId,
             organizationId: req.internalContext.organizationId,
@@ -45,8 +45,6 @@ const createInternalEmailController = ({ services }) => {
                 contentMode,
                 eventCode,
                 templateCode,
-                providerConfigId,
-                senderIdentityId,
                 recipientNormalizedEmail: recipient,
                 createdFrom,
                 createdTo,

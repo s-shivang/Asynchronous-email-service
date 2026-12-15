@@ -3,7 +3,7 @@
 // this service.
 const COLUMNS = `
     id, tenant_id, organization_id, user_id, actor_type, caller,
-    display_name, template_code, template_id, template_version_id, sender_identity_id, provider_config_id,
+    display_name, template_code, template_id, template_version_id,
     status, chunk_size, total_count, queued_count, accepted_count, suppressed_count, failed_count, cancelled_count,
     error_message, finalized_at, started_at, completed_at, cancelled_at, created_at, updated_at`;
 
@@ -11,9 +11,9 @@ const insert = async (db, job) => {
     const result = await db.query(
         `INSERT INTO email_bulk_jobs (
             tenant_id, organization_id, user_id, actor_type, caller,
-            display_name, template_code, template_id, template_version_id, sender_identity_id, provider_config_id,
+            display_name, template_code, template_id, template_version_id,
             status, chunk_size
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
         RETURNING ${COLUMNS}`,
         [
             job.tenantId,
@@ -25,8 +25,6 @@ const insert = async (db, job) => {
             job.templateCode,
             job.templateId ?? null,
             job.templateVersionId ?? null,
-            job.senderIdentityId ?? null,
-            job.providerConfigId ?? null,
             job.status ?? "DRAFT",
             job.chunkSize,
         ]

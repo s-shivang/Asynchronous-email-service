@@ -5,7 +5,7 @@
 
 const COLUMNS = `
     id, tenant_id, organization_id, user_id, actor_type, software_id, caller,
-    event_code, template_code, template_id, template_version_id, provider_config_id, sender_identity_id,
+    event_code, template_code, template_id, template_version_id,
     classification, priority, queue_name, content_mode, subject, rendered_html, rendered_text, template_data, reply_to,
     status, attempt_count, next_retry_at, idempotency_key, request_id,
     provider, provider_message_id, submission_started_at,
@@ -18,16 +18,16 @@ const insert = async (db, message) => {
     const result = await db.query(
         `INSERT INTO email_messages (
             tenant_id, organization_id, user_id, actor_type, software_id, caller,
-            event_code, template_code, template_id, template_version_id, provider_config_id, sender_identity_id,
+            event_code, template_code, template_id, template_version_id,
             classification, priority, queue_name, content_mode,
             subject, rendered_html, rendered_text, template_data, reply_to,
             status, idempotency_key, request_id, metadata
         ) VALUES (
             $1, $2, $3, $4, $5, $6,
-            $7, $8, $9, $10, $11, $12,
-            $13, $14, $15, $16,
-            $17, $18, $19, $20::jsonb, $21,
-            $22, $23, $24, $25::jsonb
+            $7, $8, $9, $10,
+            $11, $12, $13, $14,
+            $15, $16, $17, $18::jsonb, $19,
+            $20, $21, $22, $23::jsonb
         ) RETURNING ${COLUMNS}`,
         [
             message.tenantId,
@@ -40,8 +40,6 @@ const insert = async (db, message) => {
             message.templateCode,
             message.templateId ?? null,
             message.templateVersionId ?? null,
-            message.providerConfigId,
-            message.senderIdentityId,
             message.classification,
             message.priority,
             message.queueName,
@@ -274,8 +272,6 @@ const buildListWhere = ({ tenantId, organizationId, filters = {} }) => {
     if (filters.contentMode) push("e.content_mode = $$", filters.contentMode);
     if (filters.eventCode) push("e.event_code = $$", filters.eventCode);
     if (filters.templateCode) push("e.template_code = $$", filters.templateCode);
-    if (filters.providerConfigId) push("e.provider_config_id = $$", filters.providerConfigId);
-    if (filters.senderIdentityId) push("e.sender_identity_id = $$", filters.senderIdentityId);
     if (filters.requestId) push("e.request_id = $$", filters.requestId);
     if (filters.idempotencyKey) push("e.idempotency_key = $$", filters.idempotencyKey);
     if (filters.createdFrom) push("e.created_at >= $$", filters.createdFrom);
@@ -303,7 +299,7 @@ const listInScope = async (db, { tenantId, organizationId, filters, limit, offse
     const result = await db.query(
         `SELECT
             e.id, e.status, e.priority, e.event_code, e.template_code, e.content_mode,
-            e.provider_config_id, e.sender_identity_id, e.provider, e.provider_message_id,
+            e.provider, e.provider_message_id,
             e.attempt_count, e.request_id, e.idempotency_key,
             e.created_at, e.accepted_at, e.cancelled_at, e.failed_at,
             (SELECT count(*) FROM email_recipients r WHERE r.email_id = e.id) AS recipient_count,

@@ -68,8 +68,6 @@ const testSendSchema = z
         recipient: z
             .object({ email: z.string().trim().email().max(320), name: z.string().trim().max(200).optional() })
             .strict(),
-        provider_config_id: bigIntIdField.optional(),
-        sender_identity_id: bigIntIdField.optional(),
     })
     .strict();
 

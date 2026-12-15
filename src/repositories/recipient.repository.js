@@ -1,6 +1,6 @@
 const COLUMNS = `
     id, email_id, tenant_id, organization_id, recipient_type, email_address, normalized_email, display_name,
-    status, provider_recipient_id, accepted_at, failed_at,
+    status, accepted_at, failed_at,
     error_code, error_message, metadata, created_at, updated_at`;
 
 /**

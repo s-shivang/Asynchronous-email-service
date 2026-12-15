@@ -4,7 +4,7 @@
 // so numbering is race-free without relying on this table alone. The
 // UNIQUE (email_id, attempt_no) constraint is the last line of defence.
 const COLUMNS = `
-    id, email_id, recipient_id, tenant_id, organization_id, attempt_no, provider, provider_config_id,
+    id, email_id, recipient_id, tenant_id, organization_id, attempt_no, provider,
     result, error_class, error_code, error_message, retryable, started_at, completed_at, next_retry_at,
     provider_response_reference, worker_id, created_at, updated_at`;
 
@@ -25,13 +25,13 @@ const insertStarted = async (db, { emailId, tenantId, organizationId, attemptNo,
  */
 const complete = async (
     db,
-    { id, tenantId, organizationId, result, errorClass, errorCode, errorMessage, retryable, nextRetryAt, providerResponseReference, provider, providerConfigId }
+    { id, tenantId, organizationId, result, errorClass, errorCode, errorMessage, retryable, nextRetryAt, providerResponseReference, provider }
 ) => {
     const row = await db.query(
         `UPDATE email_delivery_attempts
          SET completed_at = now(), result = $4, error_class = $5, error_code = $6, error_message = $7,
              retryable = $8, next_retry_at = $9, provider_response_reference = $10,
-             provider = COALESCE($11, provider), provider_config_id = COALESCE($12, provider_config_id)
+             provider = COALESCE($11, provider)
          WHERE id = $1 AND tenant_id = $2 AND organization_id = $3
          RETURNING ${COLUMNS}`,
         [
@@ -46,7 +46,6 @@ const complete = async (
             nextRetryAt ?? null,
             providerResponseReference ?? null,
             provider ?? null,
-            providerConfigId ?? null,
         ]
     );
     return row.rows[0] || null;
