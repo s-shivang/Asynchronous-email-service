@@ -82,7 +82,7 @@ const createTestEmail = async ({ priority = "transactional", idempotencyKey = ke
     db.withTransaction(async (client) => {
         const message = await repositories.emails.insert(client, {
             tenantId: SCOPE.tenantId, organizationId: SCOPE.organizationId, userId: null, actorType: "SERVICE", softwareId: null, caller: "bff",
-            eventCode: "test.event", templateCode: "test_template", providerConfigId: null, senderIdentityId: null,
+            eventCode: "test.event", templateCode: "test_template",
             classification: "STANDARD", priority, queueName: priority === "critical" ? "email-critical" : "email-transactional",
             contentMode: "TEMPLATE", subject: null, renderedHtml: null, renderedText: null, templateData: null, replyTo: null,
             status: "QUEUED", idempotencyKey, requestId: "itest", metadata: {},
