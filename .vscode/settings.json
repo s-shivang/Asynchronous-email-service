@@ -1,0 +1,15 @@
+{
+    "sqltools.connections": [
+        {
+            "ssh": "Disabled",
+            "previewLimit": 50,
+            "server": "localhost",
+            "port": 5440,
+            "driver": "PostgreSQL",
+            "name": "email_database",
+            "database": "emaildb",
+            "username": "postgres",
+            "password": "bhavya"
+        }
+    ]
+}
