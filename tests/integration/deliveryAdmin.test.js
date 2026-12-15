@@ -65,7 +65,7 @@ const createEmail = async ({ scope = SCOPE_A, status = "QUEUED", priority = "tra
     db.withTransaction(async (client) => {
         const message = await repositories.emails.insert(client, {
             tenantId: scope.tenantId, organizationId: scope.organizationId, userId: null, actorType: "SERVICE", softwareId: null, caller: "bff",
-            eventCode, templateCode: undefined, providerConfigId: null, senderIdentityId: null,
+            eventCode, templateCode: undefined,
             classification: "STANDARD", priority, queueName: priority === "critical" ? "email-critical" : "email-transactional",
             contentMode: "RAW", subject: "Test", renderedHtml: "<p>hi</p>", renderedText: "hi", templateData: null, replyTo: null,
             status: "QUEUED", idempotencyKey: key("idem"), requestId: key("req"), metadata: {},
@@ -309,5 +309,6 @@ test("delivery summary: scoped counts, every known status present, open_dlq incl
     assert.ok(res.json.data.failed_terminal >= 1);
     assert.ok(res.json.data.open_dlq >= 1);
     assert.equal(typeof res.json.data.queued, "number");
-    assert.equal(typeof res.json.data.delivered, "number");
+    assert.equal(typeof res.json.data.accepted, "number");
+    assert.equal(res.json.data.delivered, undefined);
 });

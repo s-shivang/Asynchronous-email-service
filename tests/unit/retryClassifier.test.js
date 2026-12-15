@@ -37,7 +37,7 @@ test("ambiguous flag always wins and never retries", () => {
 });
 
 test("policy types never retry and are distinguished from permanent", () => {
-    for (const type of ["SUPPRESSED_RECIPIENT", "INVALID_TENANT_SCOPE", "UNAUTHORIZED_RAW_SEND", "SENDER_NOT_ALLOWED"]) {
+    for (const type of ["INVALID_TENANT_SCOPE", "UNAUTHORIZED_RAW_SEND"]) {
         assert.deepEqual(classify({ type }), { errorClass: "POLICY", retryable: false }, type);
     }
 });
@@ -56,6 +56,6 @@ test("unrecognized/unknown errors default to a conservative RETRYABLE (capped by
 
 test("precedence: ambiguous > policy > permanent-type > network code > smtp > http", () => {
     assert.equal(classify({ ambiguous: true, type: "INVALID_RECIPIENT" }).errorClass, "AMBIGUOUS");
-    assert.equal(classify({ type: "SUPPRESSED_RECIPIENT", code: "ETIMEDOUT" }).errorClass, "POLICY");
+    assert.equal(classify({ type: "INVALID_TENANT_SCOPE", code: "ETIMEDOUT" }).errorClass, "POLICY");
     assert.equal(classify({ type: "INVALID_RECIPIENT", smtpCode: 421 }).errorClass, "PERMANENT");
 });

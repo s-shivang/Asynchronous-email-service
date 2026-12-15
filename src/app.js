@@ -54,29 +54,14 @@ const createApp = ({ env, logger, readiness, db, services, redisClient }) => {
         app.use("/internal", createInternalRoutes());
     }
     if (emailServices) {
-        // /internal/emails is the one route family with more than one
-        // authorized caller -- see internalEmail.routes.js for the
-        // per-route requireCaller() grants (POST / is the only route
-        // notification-service may reach; everything else on this family
-        // is bff-only, matching what Notification Service actually calls
-        // today per the Phase 11 audit -- no speculative grant for a route
-        // it doesn't use).
+        // Every /internal/* route family is restricted to the trusted BFF caller
+        // (`bff` token) and scoped via X-Tenant-Id and X-Organization-Id.
         app.use("/internal/emails", createInternalEmailRoutes({ env, services: emailServices }));
         app.use("/internal/dlq", requireCaller("bff"), createInternalDlqRoutes({ env, services: emailServices }));
-        // Phase 13: outbox admin visibility + PUBLISH_FAILED recovery -- bff-only.
         app.use("/internal/outbox", requireCaller("bff"), createInternalOutboxRoutes({ env, services: emailServices }));
         app.use("/internal/email-delivery", requireCaller("bff"), createInternalEmailDeliveryRoutes({ services: emailServices }));
-        // Phase 7: canonical template backend. Same auth/scope chain as
-        // every other /internal/* mount. Phase 13: bff-only -- template
-        // authoring is a tenant-admin/UI concern, not part of Notification
-        // Service's job (it only ever references a template_code, never
-        // manages template content -- Phase 11 spec §12).
         app.use("/internal/templates", requireCaller("bff"), createInternalTemplateRoutes({ env, services: emailServices }));
-        // Workstream 5: dedicated bulk-email domain -- an admin/UI ("Email ->
-        // Bulk Sends") surface, bff-only, same reasoning as every other
-        // admin mount above. Bulk is NEVER reachable through
-        // /internal/emails (see validators/emailRequest.js's
-        // SINGLE_SEND_PRIORITIES).
+        // Bulk jobs are managed through /internal/bulk-jobs and never via single-send /internal/emails.
         app.use("/internal/bulk-jobs", requireCaller("bff"), createInternalBulkRoutes({ env, services: emailServices }));
     }
 

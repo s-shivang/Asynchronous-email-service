@@ -1,10 +1,3 @@
-// Pure-logic unit tests for dlqAdmin.service.js against FAKE repositories,
-// same style as deliveryAttempt.service.test.js: a pass-through
-// db.withTransaction, fake repos that record calls. Proves eligibility
-// rules, the transaction shape, and that redrive NEVER calls a queue
-// directly (it only ever calls repositories.outbox.insertPending). Real
-// atomicity/concurrency against Postgres is proven in
-// tests/integration/dlqRedrive.test.js.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createDlqAdminService } = require("../../src/services/dlqAdmin.service");
@@ -15,7 +8,21 @@ const ENV = { EMAIL_DLQ_MAX_REDRIVES: 3, EMAIL_ADMIN_LIST_DEFAULT_LIMIT: 50, EMA
 const SCOPE = { tenantId: "12", organizationId: "45" };
 
 const DLQ_ENTRY = { id: "1", tenant_id: "12", organization_id: "45", email_id: "10", status: "OPEN", redrive_count: 0 };
-const RAW_TERMINAL_EMAIL = { id: "10", tenant_id: "12", organization_id: "45", status: "FAILED_TERMINAL", content_mode: "RAW", attempt_count: 6, queue_name: "email-transactional", priority: "transactional", last_error_code: "ETIMEDOUT", last_error_message: "timed out" };
+const RAW_TERMINAL_EMAIL = {
+    id: "10",
+    tenant_id: "12",
+    organization_id: "45",
+    status: "FAILED_TERMINAL",
+    content_mode: "RAW",
+    subject: "Hello",
+    rendered_html: "<p>Hi</p>",
+    rendered_text: "Hi",
+    attempt_count: 6,
+    queue_name: "email-transactional",
+    priority: "transactional",
+    last_error_code: "ETIMEDOUT",
+    last_error_message: "timed out",
+};
 
 const buildFakeDb = () => ({
     withTransaction: async (fn) => fn({ __marker: "tx-client" }),
@@ -64,13 +71,12 @@ const buildRepos = (overrides = {}) => {
     return { repos, calls };
 };
 
-const build = (overrides = {}, providerSelectionServiceFactory) => {
+const build = (overrides = {}) => {
     const db = buildFakeDb();
     const { repos, calls } = buildRepos(overrides);
     const sink = createMemorySink();
     const logger = createLogger({ sink, level: "debug" });
-    const factory = providerSelectionServiceFactory || (() => ({ resolve: async () => ({ providerConfig: { id: "5" }, senderIdentity: { id: "6" } }) }));
-    const service = createDlqAdminService({ env: ENV, logger, db, repositories: repos, providerSelectionServiceFactory: factory });
+    const service = createDlqAdminService({ env: ENV, logger, db, repositories: repos });
     return { service, calls };
 };
 
@@ -88,19 +94,51 @@ test("an eligible RAW terminal email redrives: DLQ REDRIVEN, email RETRY_WAIT, n
     assert.equal(calls.statusTransitions[0].reason, "dlq_redrive");
     assert.equal(calls.statusTransitions[0].userId, "99");
 
-    // Never calls a queue directly -- only ever a new PENDING outbox row,
-    // same as every other retry cycle. The outbox publisher (unchanged)
-    // owns turning this into a BullMQ job.
     assert.equal(calls.outbox.length, 1);
     assert.equal(calls.outbox[0].emailId, "10");
     assert.match(calls.outbox[0].jobId, /^email-10-retry-7$/);
     assert.equal(calls.outbox[0].payload.attempt_no, 7);
 });
 
+test("an eligible TEMPLATE-mode email with accepted snapshot redrives using its original rendered content", async () => {
+    const templateEmail = {
+        ...RAW_TERMINAL_EMAIL,
+        content_mode: "TEMPLATE",
+        template_code: "order_confirmed",
+        subject: "Order ORD-1 confirmed",
+        rendered_html: "<p>Thanks Alice</p>",
+        rendered_text: "Thanks Alice",
+    };
+    const { service, calls } = build({
+        emails: {
+            lockByIdInScope: async () => templateEmail,
+            markRedrivenToRetryWaitInScope: async () => ({ ...templateEmail, status: "RETRY_WAIT" }),
+        },
+    });
+
+    const result = await service.redriveInScope({ id: "1", ...SCOPE, userId: "99", actorType: "USER", requestId: "req-2" });
+    assert.equal(result.dlq.status, "REDRIVEN");
+    assert.equal(result.email.status, "RETRY_WAIT");
+    assert.equal(result.email.subject, "Order ORD-1 confirmed");
+    assert.equal(calls.outbox.length, 1);
+});
+
+test("a TEMPLATE-mode email lacking any rendered snapshot is rejected with UNPROCESSABLE", async () => {
+    const { service } = build({
+        emails: {
+            lockByIdInScope: async () => ({ ...RAW_TERMINAL_EMAIL, content_mode: "TEMPLATE", subject: null, rendered_html: null, rendered_text: null }),
+        },
+    });
+    await assert.rejects(() => service.redriveInScope({ id: "1", ...SCOPE, userId: null, actorType: "SYSTEM", requestId: null }), (error) => {
+        assert.equal(error.code, "UNPROCESSABLE");
+        return true;
+    });
+});
+
 test("attempt_count is never reset by a redrive -- it stays the true total number of provider invocations", async () => {
     const { service, calls } = build();
     await service.redriveInScope({ id: "1", ...SCOPE, userId: null, actorType: "SERVICE", requestId: null });
-    assert.equal(calls.statusTransitions[0].attemptNo, 6); // RAW_TERMINAL_EMAIL.attempt_count, untouched
+    assert.equal(calls.statusTransitions[0].attemptNo, 6);
 });
 
 test("a second concurrent redrive is rejected with a conflict, never a duplicate outbox row", async () => {
@@ -146,27 +184,6 @@ for (const status of ["CANCELLED", "ACCEPTED", "DELIVERY_UNKNOWN", "QUEUED", "RE
         });
     });
 }
-
-test("a TEMPLATE-mode email is rejected with UNPROCESSABLE -- never faked into a render (Phase 7 boundary)", async () => {
-    const { service } = build({ emails: { lockByIdInScope: async () => ({ ...RAW_TERMINAL_EMAIL, content_mode: "TEMPLATE" }) } });
-    await assert.rejects(() => service.redriveInScope({ id: "1", ...SCOPE, userId: null, actorType: "SYSTEM", requestId: null }), (error) => {
-        assert.equal(error.code, "UNPROCESSABLE");
-        return true;
-    });
-});
-
-test("an inactive/wrong-scope provider or sender (providerSelectionService throws) is rejected with UNPROCESSABLE", async () => {
-    const { ProviderSelectionError } = require("../../src/services/providerSelection.service");
-    const { service } = build({}, () => ({
-        resolve: async () => {
-            throw new ProviderSelectionError("no active provider is configured");
-        },
-    }));
-    await assert.rejects(() => service.redriveInScope({ id: "1", ...SCOPE, userId: null, actorType: "SYSTEM", requestId: null }), (error) => {
-        assert.equal(error.code, "UNPROCESSABLE");
-        return true;
-    });
-});
 
 test("getDetailInScope returns dlq + email + recipients + attempts + transitions, scoped", async () => {
     const { service } = build();

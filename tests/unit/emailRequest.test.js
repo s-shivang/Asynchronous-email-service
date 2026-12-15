@@ -119,60 +119,19 @@ test("data payload: size limit, forbidden keys, non-plain objects", () => {
     assert.equal(schema.safeParse({ ...base(), data: { list: [1, "a", null, { ok: true }] } }).success, true);
 });
 
-test("ids are BIGINT strings; reply_to normalized; metadata bounded", () => {
-    const ok = schema.safeParse({ ...base(), sender_identity_id: 9223372036854775807n.toString(), provider_config_id: 7, reply_to: "Reply@Example.com" });
+test("reply_to normalized; metadata bounded; removed fields (sender_identity_id, provider_config_id, attachments) rejected", () => {
+    const ok = schema.safeParse({ ...base(), reply_to: "Reply@Example.com" });
     assert.equal(ok.success, true);
-    assert.equal(ok.data.sender_identity_id, "9223372036854775807");
-    assert.equal(ok.data.provider_config_id, "7");
     assert.equal(ok.data.reply_to.normalized, "reply@example.com");
-    assert.ok(issuesOf({ ...base(), sender_identity_id: "abc" }).some((i) => i.startsWith("sender_identity_id")));
     assert.ok(issuesOf({ ...base(), metadata: { pad: "x".repeat(5000) } }).some((i) => i.includes("metadata exceeds")));
-});
 
-// Phase 14 (attachments): the request schema accepts ONLY storage_object_id,
-// disposition, content_id -- never filename/mime/size/url (spec 1.2:
-// "Do not trust browser-supplied filename/MIME/size/storage path").
-test("attachments: valid storage_object_id + disposition parses; unknown fields (filename/url/size/mime) are rejected", () => {
-    const ok = schema.safeParse({ ...base(), attachments: [{ storage_object_id: "doc_12345", disposition: "ATTACHMENT" }] });
-    assert.equal(ok.success, true);
-    assert.equal(ok.data.attachments[0].storage_object_id, "doc_12345");
-    assert.equal(ok.data.attachments[0].disposition, "ATTACHMENT");
-
-    for (const extra of [{ filename: "x.pdf" }, { url: "https://example.com/x.pdf" }, { size: 100 }, { mime: "application/pdf" }, { storage_path: "/tmp/x" }]) {
-        const issues = issuesOf({ ...base(), attachments: [{ storage_object_id: "doc_1", disposition: "ATTACHMENT", ...extra }] });
-        assert.ok(issues.some((i) => i.includes("Unrecognized key")), JSON.stringify(extra));
+    for (const removed of [
+        { sender_identity_id: "7" },
+        { provider_config_id: "7" },
+        { attachments: [{ storage_object_id: "doc_1" }] },
+    ]) {
+        assert.ok(issuesOf({ ...base(), ...removed }).some((i) => i.includes("Unrecognized key")), JSON.stringify(removed));
     }
-});
-
-test("attachments: disposition defaults to ATTACHMENT; an INLINE attachment requires content_id", () => {
-    const defaulted = schema.safeParse({ ...base(), attachments: [{ storage_object_id: "doc_1" }] });
-    assert.equal(defaulted.success, true);
-    assert.equal(defaulted.data.attachments[0].disposition, "ATTACHMENT");
-
-    const inlineNoCid = schema.safeParse({ ...base(), attachments: [{ storage_object_id: "doc_1", disposition: "INLINE" }] });
-    assert.equal(inlineNoCid.success, false);
-
-    const inlineWithCid = schema.safeParse({ ...base(), attachments: [{ storage_object_id: "doc_1", disposition: "INLINE", content_id: "logo" }] });
-    assert.equal(inlineWithCid.success, true);
-});
-
-test("attachments: a storage_object_id with disallowed characters (path-like or otherwise unsafe) is rejected", () => {
-    for (const bad of ["../etc/passwd", "doc/with/slash", "doc with space", "doc<script>"]) {
-        assert.equal(schema.safeParse({ ...base(), attachments: [{ storage_object_id: bad }] }).success, false, bad);
-    }
-});
-
-test("attachments: more than EMAIL_MAX_ATTACHMENTS is rejected at the schema level", () => {
-    const tooMany = Array.from({ length: env.EMAIL_MAX_ATTACHMENTS + 1 }, (_, i) => ({ storage_object_id: `doc_${i}` }));
-    assert.ok(issuesOf({ ...base(), attachments: tooMany }).some((i) => i.includes("at most")));
-});
-
-test("attachments participate in the idempotency logical hash -- a different attachment set changes the hash", () => {
-    const withAttachment = schema.parse({ ...base(), attachments: [{ storage_object_id: "doc_1" }] });
-    const withoutAttachment = schema.parse(base());
-    const h1 = hashCanonical(buildLogicalDefinition(withAttachment, normalizeRecipients(withAttachment.recipients).recipients));
-    const h2 = hashCanonical(buildLogicalDefinition(withoutAttachment, normalizeRecipients(withoutAttachment.recipients).recipients));
-    assert.notEqual(h1, h2);
 });
 
 test("normalizeRecipients: dedupe by normalized address, TO > CC > BCC precedence, first name kept", () => {

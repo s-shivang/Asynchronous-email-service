@@ -117,7 +117,6 @@ const createBulkJobService = ({ env, logger, db, repositories = createRepositori
 
         let nextChunkIndex = (await repositories.bulkChunks.maxChunkIndexForJob(db, { bulkJobId: id })) + 1;
         let chunked = 0;
-        // eslint-disable-next-line no-constant-condition
         while (true) {
             const batch = await repositories.bulkRecipients.listPendingByJobInScope(db, { bulkJobId: id, tenantId: scope.tenantId, organizationId: scope.organizationId, limit: job.chunk_size });
             if (!batch.length) break;

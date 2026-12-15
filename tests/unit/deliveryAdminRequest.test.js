@@ -19,8 +19,6 @@ test("accepts every documented filter together", () => {
         content_mode: "RAW",
         event_code: "payment.received",
         template_code: "payment_received",
-        provider_config_id: "5",
-        sender_identity_id: "6",
         recipient: "Someone@Example.com",
         created_from: "2026-01-01T00:00:00Z",
         created_to: "2026-01-31T23:59:59Z",
@@ -69,9 +67,10 @@ test("rejects an unknown query key (unbounded/unexpected input)", () => {
     assert.equal(result.success, false);
 });
 
-test("rejects a provider_config_id that is not a positive integer id", () => {
-    const result = messageSchema.safeParse({ provider_config_id: "not-an-id" });
-    assert.equal(result.success, false);
+test("rejects unsupported webhook/delivery statuses", () => {
+    for (const status of ["DELIVERED", "BOUNCED", "COMPLAINED", "SUPPRESSED"]) {
+        assert.equal(messageSchema.safeParse({ status }).success, false);
+    }
 });
 
 // ---------------------------------------------------------------------------
