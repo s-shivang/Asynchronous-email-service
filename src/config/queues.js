@@ -5,7 +5,6 @@ const QUEUE_NAMES = Object.freeze({
     CRITICAL: "email-critical",
     TRANSACTIONAL: "email-transactional",
     BULK: "email-bulk",
-    DLQ: "email-dlq",
 });
 
 const ALL_QUEUE_NAMES = Object.freeze(Object.values(QUEUE_NAMES));
@@ -13,7 +12,6 @@ const ALL_QUEUE_NAMES = Object.freeze(Object.values(QUEUE_NAMES));
 const JOB_NAMES = Object.freeze({
     SEND_EMAIL: "send-email",
     SEND_BULK_CHUNK: "send-bulk-chunk",
-    DLQ_NOTIFY: "dlq-notify",
 });
 
 /** priority (API contract) -> queue */
@@ -45,13 +43,6 @@ const buildJobId = Object.freeze({
     // strictly increases per email, so this id is never reused.
     emailRetry: (emailId, attemptNo) => `email-${String(emailId)}-retry-${String(attemptNo)}`,
     bulkChunk: (chunkId) => `bulk-chunk-${String(chunkId)}`,
-    dlq: (entryId) => `dlq-${String(entryId)}`,
-    // Phase 4 backlog recovery (reconciliation.service.js): re-publishes a
-    // message orphaned by Phase 3's "no provider registered" window under a
-    // FRESH id -- reusing buildJobId.email() here would collide with the
-    // original (already-completed-and-removed, but potentially still
-    // Redis-resident) job and silently no-op, exactly the bug documented in
-    // tests/integration/emailWorker.test.js's test.before().
     backlog: (emailId, nonce) => `email-${String(emailId)}-backlog-${String(nonce)}`,
 });
 

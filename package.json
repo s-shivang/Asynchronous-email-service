@@ -2,7 +2,7 @@
     "name": "asynchronous-email-service",
     "version": "0.1.0",
     "private": true,
-    "description": "Triostack Suite - Asynchronous Email Service. PostgreSQL is the authoritative store (transactional outbox), Redis/BullMQ execute work, providers are pluggable adapters. Phase 1 = runtime foundation only.",
+    "description": "Simplified asynchronous email delivery microservice: PostgreSQL transactional outbox, Redis/BullMQ queues, and centralized Nodemailer SMTP delivery with tenant/organization isolation.",
     "main": "src/server.js",
     "license": "UNLICENSED",
     "engines": {
@@ -11,6 +11,11 @@
     "scripts": {
         "start": "node src/server.js",
         "dev": "node --watch src/server.js",
+        "start:api": "node -e \"process.env.PROCESS_ROLE='email-api';require('./src/server.js')\"",
+        "start:outbox": "node -e \"process.env.PROCESS_ROLE='email-outbox';require('./src/server.js')\"",
+        "start:worker": "node -e \"process.env.PROCESS_ROLE='email-worker';require('./src/server.js')\"",
+        "start:bulk-worker": "node -e \"process.env.PROCESS_ROLE='email-bulk-worker';require('./src/server.js')\"",
+        "start:reconciliation": "node -e \"process.env.PROCESS_ROLE='email-reconciliation';require('./src/server.js')\"",
         "test": "node --test --test-concurrency=1 \"tests/unit/**/*.test.js\"",
         "test:integration": "node --test --test-force-exit --test-concurrency=1 \"tests/integration/**/*.test.js\"",
         "test:all": "node --test --test-force-exit --test-concurrency=1 \"tests/**/*.test.js\"",
