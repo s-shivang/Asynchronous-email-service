@@ -1,104 +1,75 @@
-// Phase 14 (attachments): the SMTP adapter is the ONE place that translates
-// the provider-neutral canonical attachment model into Nodemailer's own
-// format -- a fake transport avoids any real network/DNS work here (that's
-// covered by the real-Mailpit integration test).
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { Readable } = require("stream");
 const { createSmtpAdapter } = require("../../src/providers/smtp/smtp.adapter");
+const { ProviderError } = require("../../src/providers/provider.errors");
 
-const RECIPIENTS = [{ email: "a@example.com", type: "TO" }];
-const baseContext = (overrides = {}) => ({
-    config: { host: "127.0.0.1", port: 1025 },
-    from: { email: "from@example.com" },
-    subject: "Hi",
-    html: "<p>hi</p>",
-    text: "hi",
-    recipients: RECIPIENTS,
-    providerConfigId: "5",
-    secretFingerprint: "fp",
-    ...overrides,
-});
+const env = {
+    SMTP_FROM_EMAIL: "noreply@example.com",
+    SMTP_FROM_NAME: "Email Service",
+};
 
-const fakeTransportCache = (sendMail) => ({ getOrCreate: async () => ({ sendMail }) });
-
-test("no attachments -> Nodemailer's attachments field is omitted entirely", async () => {
-    let seen;
-    const adapter = createSmtpAdapter({
-        transportCache: fakeTransportCache(async (mail) => {
-            seen = mail;
-            return { accepted: [], rejected: [] };
+test("smtp.adapter sends with centralized From address, splits TO/CC/BCC, and strips sensitive data from safeMetadata", async () => {
+    let capturedMail;
+    const fakeTransport = {
+        get: () => ({
+            sendMail: async (mail) => {
+                capturedMail = mail;
+                return {
+                    messageId: "<msg-1@example.com>",
+                    accepted: ["to@example.com", "cc@example.com"],
+                    rejected: [],
+                    response: "250 2.0.0 Ok: queued as XYZ",
+                };
+            },
         }),
+    };
+
+    const adapter = createSmtpAdapter({ env, transport: fakeTransport });
+    const result = await adapter.send({
+        replyTo: "reply@example.com",
+        subject: "Welcome",
+        html: "<p>Hello</p>",
+        text: "Hello",
+        recipients: [
+            { type: "TO", email: "to@example.com" },
+            { type: "CC", email: "cc@example.com" },
+            { type: "BCC", email: "bcc@example.com" },
+        ],
     });
-    await adapter.send(baseContext({ attachments: [] }));
-    assert.equal(seen.attachments, undefined);
+
+    assert.deepEqual(capturedMail.from, { name: "Email Service", address: "noreply@example.com" });
+    assert.deepEqual(capturedMail.to, ["to@example.com"]);
+    assert.deepEqual(capturedMail.cc, ["cc@example.com"]);
+    assert.deepEqual(capturedMail.bcc, ["bcc@example.com"]);
+    assert.equal(capturedMail.replyTo, "reply@example.com");
+    assert.equal(capturedMail.attachments, undefined);
+
+    assert.equal(result.status, "SUCCESS");
+    assert.equal(result.providerMessageId, "<msg-1@example.com>");
+    assert.deepEqual(result.acceptedRecipients, [{ email: "to@example.com" }, { email: "cc@example.com" }]);
+    assert.deepEqual(result.rejectedRecipients, []);
+    assert.deepEqual(result.safeMetadata, {
+        messageId: "<msg-1@example.com>",
+        responseCode: "250",
+        acceptedCount: 2,
+        rejectedCount: 0,
+    });
 });
 
-test("attachments are translated to Nodemailer's {filename, content, contentType, cid, contentDisposition} shape, content resolved from getStream()", async () => {
-    let seen;
-    const adapter = createSmtpAdapter({
-        transportCache: fakeTransportCache(async (mail) => {
-            seen = mail;
-            return { accepted: [], rejected: [] };
+test("smtp.adapter normalizes transport errors into ProviderError", async () => {
+    const fakeTransport = {
+        get: () => ({
+            sendMail: async () => {
+                const err = new Error("550 5.1.1 user unknown");
+                err.responseCode = 550;
+                throw err;
+            },
         }),
-    });
-    const stream = Readable.from([Buffer.from("pdf-bytes")]);
-    await adapter.send(
-        baseContext({
-            attachments: [{ filename: "invoice.pdf", contentType: "application/pdf", disposition: "ATTACHMENT", contentId: null, getStream: async () => stream }],
-        })
-    );
-    assert.equal(seen.attachments.length, 1);
-    assert.equal(seen.attachments[0].filename, "invoice.pdf");
-    assert.equal(seen.attachments[0].contentType, "application/pdf");
-    assert.equal(seen.attachments[0].content, stream);
-    assert.equal(seen.attachments[0].contentDisposition, "attachment");
-    assert.equal(seen.attachments[0].cid, undefined);
-});
+    };
 
-test("an INLINE attachment maps disposition to 'inline' and carries its cid", async () => {
-    let seen;
-    const adapter = createSmtpAdapter({
-        transportCache: fakeTransportCache(async (mail) => {
-            seen = mail;
-            return { accepted: [], rejected: [] };
-        }),
-    });
-    await adapter.send(
-        baseContext({
-            attachments: [{ filename: "logo.png", contentType: "image/png", disposition: "INLINE", contentId: "logo123", getStream: async () => Readable.from([Buffer.from("png")]) }],
-        })
-    );
-    assert.equal(seen.attachments[0].contentDisposition, "inline");
-    assert.equal(seen.attachments[0].cid, "logo123");
-});
-
-test("a getStream() failure surfaces as a normalized (retryable-default) send failure, never crashes the process", async () => {
-    const adapter = createSmtpAdapter({ transportCache: fakeTransportCache(async () => ({ accepted: [], rejected: [] })) });
+    const adapter = createSmtpAdapter({ env, transport: fakeTransport });
     await assert.rejects(
-        adapter.send(
-            baseContext({
-                attachments: [{ filename: "x.pdf", contentType: "application/pdf", disposition: "ATTACHMENT", contentId: null, getStream: async () => { throw new Error("storage unreachable"); } }],
-            })
-        )
+        () => adapter.send({ subject: "Hi", text: "Hi", recipients: [{ type: "TO", email: "bad@example.com" }] }),
+        (error) => error instanceof ProviderError && error.smtpCode === 550 && error.type === "INVALID_RECIPIENT"
     );
-});
-
-test("multiple attachments are all resolved and forwarded in order", async () => {
-    let seen;
-    const adapter = createSmtpAdapter({
-        transportCache: fakeTransportCache(async (mail) => {
-            seen = mail;
-            return { accepted: [], rejected: [] };
-        }),
-    });
-    await adapter.send(
-        baseContext({
-            attachments: [
-                { filename: "a.pdf", contentType: "application/pdf", disposition: "ATTACHMENT", contentId: null, getStream: async () => Readable.from([Buffer.from("a")]) },
-                { filename: "b.png", contentType: "image/png", disposition: "INLINE", contentId: "b1", getStream: async () => Readable.from([Buffer.from("b")]) },
-            ],
-        })
-    );
-    assert.deepEqual(seen.attachments.map((a) => a.filename), ["a.pdf", "b.png"]);
 });

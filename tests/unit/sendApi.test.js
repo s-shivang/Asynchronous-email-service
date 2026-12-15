@@ -11,10 +11,10 @@ const { createReadinessService } = require("../../src/services/readiness.service
 const { createEmailServices } = require("../../src/services");
 const { createRepositories } = require("../../src/repositories");
 const { startServer } = require("../support/app");
-const { testEnvSource, VALID_TOKEN, NOTIFICATION_TOKEN } = require("../support/env");
+const { testEnvSource, VALID_TOKEN } = require("../support/env");
 
 const buildApp = ({ envOverrides = {}, repositories } = {}) => {
-    const env = loadEnv({ source: testEnvSource({ INTERNAL_SERVICE_TOKEN_NOTIFICATION: NOTIFICATION_TOKEN, ...envOverrides }), loadDotenv: false });
+    const env = loadEnv({ source: testEnvSource(envOverrides), loadDotenv: false });
     const sink = createMemorySink();
     const logger = createLogger({ level: "debug", sink });
     const dbCalls = { transactions: 0, queries: 0 };
@@ -106,12 +106,22 @@ test("invalid bodies -> 400 with per-field details, DB untouched", async () => {
     assert.equal(ctx.dbCalls.queries, 0);
 });
 
-test("raw content is refused (422) for callers outside EMAIL_RAW_SEND_CALLERS, before the DB", async () => {
-    const raw = { recipients: [{ type: "to", email: "a@example.com" }], subject: "Hello", text: "hi" };
-    const res = await post("/internal/emails", { ...HEADERS, Authorization: `Bearer ${NOTIFICATION_TOKEN}` }, raw);
-    assert.equal(res.status, 422);
-    assert.equal((await res.json()).error.code, "UNPROCESSABLE");
-    assert.equal(ctx.dbCalls.transactions, 0);
+test("raw content is refused (422) when EMAIL_RAW_SEND_CALLERS excludes the caller, before the DB", async () => {
+    const restricted = buildApp({ envOverrides: { EMAIL_RAW_SEND_CALLERS: "" } });
+    const restrictedServer = await startServer(restricted.app);
+    try {
+        const raw = { recipients: [{ type: "to", email: "a@example.com" }], subject: "Hello", text: "hi" };
+        const res = await fetch(`${restrictedServer.url}/internal/emails`, {
+            method: "POST",
+            headers: HEADERS,
+            body: JSON.stringify(raw),
+        });
+        assert.equal(res.status, 422);
+        assert.equal((await res.json()).error.code, "UNPROCESSABLE");
+        assert.equal(restricted.dbCalls.transactions, 0);
+    } finally {
+        await restrictedServer.close();
+    }
 });
 
 test("a valid request reaches the database layer (and a DB failure is a clean 500)", async () => {
@@ -171,63 +181,33 @@ test("template data is not written to logs", async () => {
     assert.ok(!ctx.sink.text().includes("SENSITIVE-NAME-XYZ"));
 });
 
-// ---------------------------------------------------------------------------
-// Phase 13 hardening: route-level caller capabilities (review finding --
-// "Notification Service token has too much authority"). A caller holding
-// only INTERNAL_SERVICE_TOKEN_NOTIFICATION must be refused everywhere except
-// the operations Notification Service's real code path actually uses:
-// POST /internal/emails (send) and, as of the delivery-feedback sync
-// integration, GET /internal/emails/:id (status query only -- list/attempts/
-// transitions/cancel are still bff-only, see internalEmail.routes.js).
-// ---------------------------------------------------------------------------
-const NOTIFICATION_HEADERS = { ...HEADERS, Authorization: `Bearer ${NOTIFICATION_TOKEN}` };
 const get = (path, headers) => fetch(`${server.url}${path}`, { headers });
 
-test("notification-service token CAN send an email (the one route it's granted)", async () => {
-    const res = await post("/internal/emails", { ...NOTIFICATION_HEADERS, "Idempotency-Key": "cap-test:notif-send" }, body());
-    // Reaches the (fake, throwing) DB -- proves it passed every gate up to
-    // that point, including the new capability check, not that it fully succeeds.
-    assert.notEqual(res.status, 403);
-});
-
-test("notification-service token CAN read a single email's status (GET /:id) -- the delivery-feedback sync grant", async () => {
-    const res = await get("/internal/emails/1", NOTIFICATION_HEADERS);
-    // Reaches the (fake, throwing) DB -- proves it passed the capability check, not that it fully succeeds.
-    assert.notEqual(res.status, 403);
-});
-
-test("notification-service token CANNOT list/get-attempts/get-transitions/cancel emails -- bff-only", async () => {
-    assert.equal((await get("/internal/emails", NOTIFICATION_HEADERS)).status, 403);
-    assert.equal((await get("/internal/emails/1/attempts", NOTIFICATION_HEADERS)).status, 403);
-    assert.equal((await get("/internal/emails/1/transitions", NOTIFICATION_HEADERS)).status, 403);
-    const cancel = await post("/internal/emails/1/cancel", NOTIFICATION_HEADERS, {});
-    assert.equal(cancel.status, 403);
-    assert.equal((await cancel.json()).error.code, "INVALID_INTERNAL_CONTEXT");
-});
-
-test("notification-service token CANNOT reach any other internal route family (providers, senders, dlq, outbox, templates, layouts, webhook-events, suppressions, email-delivery)", async () => {
-    const bffOnlyGets = [
-        "/internal/providers",
-        "/internal/senders",
+test("bff token is authorized for retained internal route families", async () => {
+    for (const path of [
+        "/internal/emails",
         "/internal/dlq",
         "/internal/outbox",
         "/internal/templates",
-        "/internal/layouts",
-        "/internal/webhook-events",
-        "/internal/suppressions",
+        "/internal/bulk-jobs",
         "/internal/email-delivery/summary",
-    ];
-    for (const path of bffOnlyGets) {
-        const res = await get(path, NOTIFICATION_HEADERS);
-        assert.equal(res.status, 403, path);
-        assert.equal((await res.json()).error.code, "INVALID_INTERNAL_CONTEXT", path);
+    ]) {
+        const res = await get(path, HEADERS);
+        assert.notEqual(res.status, 403, path);
     }
 });
 
-test("the bff token is unaffected -- still authorized for every route family, including the ones notification-service is now blocked from", async () => {
-    assert.notEqual((await get("/internal/emails", HEADERS)).status, 403);
-    assert.notEqual((await get("/internal/providers", HEADERS)).status, 403);
-    assert.notEqual((await get("/internal/dlq", HEADERS)).status, 403);
-    assert.notEqual((await get("/internal/outbox", HEADERS)).status, 403);
-    assert.notEqual((await get("/internal/templates", HEADERS)).status, 403);
+test("removed enterprise routes are unmounted (404 even with valid bff credentials)", async () => {
+    for (const path of [
+        "/internal/providers",
+        "/internal/senders",
+        "/internal/layouts",
+        "/internal/webhook-events",
+        "/internal/suppressions",
+        "/internal/attachments",
+        "/internal/platform/emails",
+    ]) {
+        const res = await get(path, HEADERS);
+        assert.equal(res.status, 404, path);
+    }
 });

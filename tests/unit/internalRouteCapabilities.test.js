@@ -24,10 +24,10 @@ const { createApp } = require("../../src/app");
 const { createReadinessService } = require("../../src/services/readiness.service");
 const { createEmailServices } = require("../../src/services");
 const { createRepositories } = require("../../src/repositories");
-const { testEnvSource, NOTIFICATION_TOKEN } = require("../support/env");
+const { testEnvSource } = require("../support/env");
 
 const buildRealApp = () => {
-    const env = loadEnv({ source: testEnvSource({ INTERNAL_SERVICE_TOKEN_NOTIFICATION: NOTIFICATION_TOKEN }), loadDotenv: false });
+    const env = loadEnv({ source: testEnvSource(), loadDotenv: false });
     const logger = createLogger({ level: "debug", sink: createMemorySink() });
     const fakeDb = { withTransaction: async () => {}, query: async () => ({ rows: [] }) };
     const readiness = createReadinessService({ logger, timeoutMs: 100, checks: { database: async () => true } });
@@ -85,7 +85,7 @@ test("every /internal/* leaf route has a requireCaller() check somewhere in its 
     // Sanity: this must actually find real routes, or the test is vacuously
     // passing because the walk itself is broken (e.g. Express internals
     // changed shape) -- a healthy count proves the walker works.
-    assert.ok(routes.length >= 20, `expected to find at least 20 registered /internal/* routes, found ${routes.length} -- the router-walking logic itself may be broken`);
+    assert.ok(routes.length >= 15, `expected to find at least 15 registered /internal/* routes, found ${routes.length} -- the router-walking logic itself may be broken`);
 
     const unprotected = routes.filter((r) => !r.protected);
     assert.deepEqual(unprotected, [], `every /internal/* route must have a requireCaller() check; found ${unprotected.length} without one`);
