@@ -14,31 +14,25 @@
 // hardcoded provider check.
 const { createRepositories } = require("../repositories");
 const { classify } = require("../retry/retryClassifier");
-const { createProviderSelectionService, ProviderSelectionError } = require("../services/providerSelection.service");
-const { createProviderThrottleService } = require("../services/providerThrottle.service");
-const { createCredentialEncryption } = require("../security/credentialEncryption");
-const { loadEncryptionKeyring } = require("../security/encryptionKeyring");
-const { resolveConfigKit } = require("../providers/providerConfigKit.registry");
+const { createSmtpAdapter } = require("../providers/smtp/smtp.adapter");
+const { createSmtpRateLimitService } = require("../services/smtpRateLimit.service");
 const { ProviderError } = require("../providers/provider.errors");
 const { renderTemplate, TemplateRenderError } = require("../templates/templateRenderer");
 
-const PROVIDER_LABEL_BY_CODE = Object.freeze({ smtp: "SMTP" });
-const providerLabelFor = (providerCode) => PROVIDER_LABEL_BY_CODE[providerCode] || providerCode.toUpperCase();
+const PROVIDER_LABEL = "SMTP";
 
 /**
  * @param {{ env: object, logger: object, db: object, repositories?: object,
- *           providerRegistry: object, providerSelectionService?: object, providerThrottleService?: object }} deps
+ *           smtpAdapter?: object, smtpRateLimitService?: object }} deps
  */
 const createSmtpEmailExecutor = ({
     env,
     logger,
     db,
     repositories = createRepositories(),
-    providerRegistry,
-    providerSelectionService = createProviderSelectionService({ db, repositories }),
-    providerThrottleService = createProviderThrottleService({ env, logger }),
+    smtpAdapter = createSmtpAdapter({ env }),
+    smtpRateLimitService = createSmtpRateLimitService({ env, logger }),
 }) => {
-    const credentialEncryption = createCredentialEncryption(loadEncryptionKeyring(env));
     const rawSendCallers = new Set(env.EMAIL_RAW_SEND_CALLERS);
 
     /**
@@ -107,125 +101,57 @@ const createSmtpEmailExecutor = ({
             };
         }
 
-        let providerConfig;
-        let senderIdentity;
-        try {
-            ({ providerConfig, senderIdentity } = await providerSelectionService.resolve({ email, tenantId, organizationId }));
-        } catch (error) {
-            if (error instanceof ProviderSelectionError) {
-                return { outcome: "PERMANENT_FAILURE", error: { type: error.type, message: error.message } };
-            }
-            throw error;
-        }
-
-        const provider = providerRegistry.resolve(providerConfig.provider_code);
-        if (!provider) {
-            return {
-                outcome: "PERMANENT_FAILURE",
-                error: { type: "INVALID_PROVIDER_CONFIG", message: `provider_code "${providerConfig.provider_code}" is not registered in this deployment` },
-                providerConfigId: providerConfig.id,
-            };
-        }
-        const providerLabel = providerLabelFor(providerConfig.provider_code);
-
-        // Phase 13 (general per-tenant rate limiting, Layer B): limits how
-        // fast THIS provider config may actually be invoked, independent of
-        // how many tenants share it or how fast Layer A admits their sends.
-        // Checked before any DB write below (config fetch, submission
-        // marker) so a throttled attempt is as cheap as possible and --
-        // critically -- BEFORE the submission marker, so it classifies as
-        // an ordinary "no marker set yet" retryable failure, identical to
-        // any other transient pre-call failure (see reconciliation.service.js
-        // Case A). It is never a fabricated network/SMTP error type.
-        const throttle = await providerThrottleService.acquire({ providerConfigId: providerConfig.id, maxConcurrency: providerConfig.max_concurrency, maxPerMinute: providerConfig.max_per_minute });
-        if (!throttle.allowed) {
-            logger.warn("smtp_executor.provider_throttled", { providerConfigId: providerConfig.id, retryAfterMs: throttle.retryAfterMs });
+        // Global SMTP rate limit across all workers and priority queues.
+        // Checked before the durable submission marker so a throttled send is
+        // cleanly retried without marking submission_started_at.
+        const rateLimit = await smtpRateLimitService.consume();
+        if (!rateLimit.allowed) {
+            logger.warn("smtp_executor.rate_limited", { emailId: email.id, retryAfterMs: rateLimit.retryAfterMs });
             return {
                 outcome: "RETRYABLE_FAILURE",
-                error: { type: "PROVIDER_THROTTLED", message: "provider send rate/concurrency limit reached; will retry" },
-                provider: providerLabel,
-                providerConfigId: providerConfig.id,
+                error: { type: "SMTP_RATE_LIMITED", message: "global SMTP sending rate limit reached; will retry" },
+                provider: PROVIDER_LABEL,
             };
         }
 
-        try {
-            const configWithSecret = await repositories.providerConfigs.findByIdInScopeWithSecret(db, { id: providerConfig.id, tenantId, organizationId });
-            if (!configWithSecret) {
-                return { outcome: "PERMANENT_FAILURE", error: { type: "INVALID_PROVIDER_CONFIG", message: "provider config disappeared between selection and execution" }, providerConfigId: providerConfig.id };
-            }
-
-            let decryptedConfig;
-            try {
-                const configKit = resolveConfigKit(providerConfig.provider_code);
-                if (!configKit) throw new Error(`provider_code "${providerConfig.provider_code}" has no config kit registered`);
-                const plaintext = credentialEncryption.decrypt(configWithSecret.encrypted_config);
-                const validated = configKit.validate(JSON.parse(plaintext));
-                if (!validated.ok) throw new Error(`stored provider config failed validation: ${validated.errors.join("; ")}`);
-                decryptedConfig = validated.value;
-            } catch (error) {
-                // Never log the plaintext/ciphertext; the decrypt/validate
-                // failure reason itself is safe (no secret material in it).
-                logger.error("smtp_executor.config_unusable", { providerConfigId: providerConfig.id, error: { message: error.message } });
-                return {
-                    outcome: "PERMANENT_FAILURE",
-                    error: { type: "INVALID_PROVIDER_CONFIG", message: "stored provider credentials could not be decrypted or are invalid" },
-                    provider: providerLabel,
-                    providerConfigId: providerConfig.id,
-                };
-            }
-
-            // Durable provider-invocation marker, its OWN statement, set
-            // immediately before the network call (spec §46/§47 -- see
-            // reconciliation.service.js for how this disambiguates a
-            // pre-provider-call crash from a during/after-call crash).
-            const marked = await repositories.emails.markSubmissionStartedInScope(db, { id: email.id, tenantId, organizationId });
-            if (!marked) {
-                return {
-                    outcome: "AMBIGUOUS",
-                    error: { message: "could not record the submission marker before the provider call; the message may no longer be safely claimable" },
-                    provider: providerLabel,
-                    providerConfigId: providerConfig.id,
-                };
-            }
-
-            const messageContext = {
-                config: decryptedConfig,
-                providerConfigId: providerConfig.id,
-                secretFingerprint: providerConfig.secret_fingerprint,
-                from: { email: senderIdentity.email_address, displayName: senderIdentity.display_name },
-                replyTo: email.reply_to || undefined,
-                subject: renderedSubject,
-                html: renderedHtml || null,
-                text: renderedText || null,
-                recipients: recipients.map((recipient) => ({ email: recipient.email_address, type: recipient.recipient_type })),
-                emailId: email.id,
+        // Durable provider-invocation marker, set immediately before the SMTP
+        // call so crash reconciliation knows whether SMTP may have been called.
+        const marked = await repositories.emails.markSubmissionStartedInScope(db, { id: email.id, tenantId, organizationId });
+        if (!marked) {
+            return {
+                outcome: "AMBIGUOUS",
+                error: { message: "could not record the submission marker before the provider call; the message may no longer be safely claimable" },
+                provider: PROVIDER_LABEL,
             };
+        }
 
-            try {
-                const result = await provider.send(messageContext);
-                return {
-                    outcome: "SUCCESS",
-                    providerMessageId: result.providerMessageId || null,
-                    providerResponseReference: JSON.stringify(result.safeMetadata || {}),
-                    provider: providerLabel,
-                    providerConfigId: providerConfig.id,
-                    recipientOutcome: { accepted: result.acceptedRecipients || [], rejected: result.rejectedRecipients || [] },
-                };
-            } catch (rawError) {
-                const providerError = rawError instanceof ProviderError ? rawError : provider.normalizeError(rawError);
-                const normalized = providerError.toNormalizedError ? providerError.toNormalizedError() : { message: providerError.message };
-                const classification = classify(normalized);
-                const base = { error: normalized, provider: providerLabel, providerConfigId: providerConfig.id };
+        const messageContext = {
+            replyTo: email.reply_to || undefined,
+            subject: renderedSubject,
+            html: renderedHtml || null,
+            text: renderedText || null,
+            recipients: recipients.map((recipient) => ({ email: recipient.email_address, type: recipient.recipient_type })),
+            emailId: email.id,
+        };
 
-                if (classification.errorClass === "AMBIGUOUS") return { outcome: "AMBIGUOUS", ...base };
-                if (classification.errorClass === "RETRYABLE") return { outcome: "RETRYABLE_FAILURE", ...base };
-                // PERMANENT and POLICY both surface as PERMANENT_FAILURE here --
-                // deliveryAttempt.service.js's permanentFailure() re-derives the
-                // finer POLICY/PERMANENT error_class from error.type.
-                return { outcome: "PERMANENT_FAILURE", ...base };
-            }
-        } finally {
-            await throttle.release();
+        try {
+            const result = await smtpAdapter.send(messageContext);
+            return {
+                outcome: "SUCCESS",
+                providerMessageId: result.providerMessageId || null,
+                providerResponseReference: JSON.stringify(result.safeMetadata || {}),
+                provider: PROVIDER_LABEL,
+                recipientOutcome: { accepted: result.acceptedRecipients || [], rejected: result.rejectedRecipients || [] },
+            };
+        } catch (rawError) {
+            const providerError = rawError instanceof ProviderError ? rawError : smtpAdapter.normalizeError(rawError);
+            const normalized = providerError.toNormalizedError ? providerError.toNormalizedError() : { message: providerError.message };
+            const classification = classify(normalized);
+            const base = { error: normalized, provider: PROVIDER_LABEL };
+
+            if (classification.errorClass === "AMBIGUOUS") return { outcome: "AMBIGUOUS", ...base };
+            if (classification.errorClass === "RETRYABLE") return { outcome: "RETRYABLE_FAILURE", ...base };
+            return { outcome: "PERMANENT_FAILURE", ...base };
         }
     };
 

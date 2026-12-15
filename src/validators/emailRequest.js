@@ -6,7 +6,6 @@
 // so tenant_id/organization_id/password/smtp keys are rejected outright.
 const { z } = require("zod");
 const { parseEmailAddress } = require("../utils/emailAddress");
-const { parseBigIntId } = require("./internalHeaders");
 const { findUnsafeRawHtmlReason } = require("../utils/rawHtmlSafety");
 
 const RECIPIENT_TYPES = ["to", "cc", "bcc"];
@@ -17,17 +16,6 @@ const CODE_RE = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const TEMPLATE_CODE_RE = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 const FORBIDDEN_DATA_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_DATA_DEPTH = 16;
-
-const bigIntString = z
-    .union([z.string(), z.number().int().positive()])
-    .transform((value, ctx) => {
-        const parsed = parseBigIntId(value);
-        if (!parsed.ok) {
-            ctx.addIssue({ code: z.ZodIssueCode.custom, message: `must be a positive integer id (${parsed.reason})` });
-            return z.NEVER;
-        }
-        return parsed.value;
-    });
 
 const emailField = z.string().transform((value, ctx) => {
     const parsed = parseEmailAddress(value);
@@ -117,8 +105,6 @@ const buildSendEmailSchema = (env) =>
             html: z.string().max(env.EMAIL_MAX_RAW_BODY_BYTES).optional(),
             text: z.string().max(env.EMAIL_MAX_RAW_BODY_BYTES).optional(),
             reply_to: emailField.optional(),
-            sender_identity_id: bigIntString.optional(),
-            provider_config_id: bigIntString.optional(),
             metadata: jsonObject(4096, "metadata").optional(),
         })
         .strict()
@@ -200,8 +186,6 @@ const buildLogicalDefinition = (body, normalizedRecipients) => ({
     priority: body.priority,
     classification: body.classification,
     reply_to: body.reply_to ? body.reply_to.normalized : null,
-    sender_identity_id: body.sender_identity_id ?? null,
-    provider_config_id: body.provider_config_id ?? null,
     recipients: [...normalizedRecipients]
         .sort((a, b) => (a.normalized < b.normalized ? -1 : a.normalized > b.normalized ? 1 : 0))
         .map((r) => ({ type: r.type, email: r.normalized })),

@@ -6,20 +6,10 @@
 // every other /internal contract.
 const { z } = require("zod");
 const { parseEmailAddress } = require("../utils/emailAddress");
-const { parseBigIntId } = require("./internalHeaders");
 
 const TEMPLATE_CODE_RE = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 const FORBIDDEN_DATA_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_DATA_DEPTH = 16;
-
-const bigIntString = z.union([z.string(), z.number().int().positive()]).transform((value, ctx) => {
-    const parsed = parseBigIntId(value);
-    if (!parsed.ok) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `must be a positive integer id (${parsed.reason})` });
-        return z.NEVER;
-    }
-    return parsed.value;
-});
 
 const emailField = z.string().transform((value, ctx) => {
     const parsed = parseEmailAddress(value);
@@ -73,8 +63,6 @@ const createBulkJobSchema = z
     .object({
         display_name: z.string().trim().min(1).max(200),
         template_code: z.string().trim().max(100).regex(TEMPLATE_CODE_RE, "must look like payment_received"),
-        sender_identity_id: bigIntString.optional(),
-        provider_config_id: bigIntString.optional(),
     })
     .strict();
 

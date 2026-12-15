@@ -5,9 +5,6 @@ const idempotency = require("./idempotency.repository");
 const statusTransitions = require("./statusTransition.repository");
 const deliveryAttempts = require("./deliveryAttempt.repository");
 const dlq = require("./dlq.repository");
-const providerCatalog = require("./providerCatalog.repository");
-const providerConfigs = require("./providerConfig.repository");
-const senderIdentities = require("./senderIdentity.repository");
 const templates = require("./template.repository");
 const templateVersions = require("./templateVersion.repository");
 const layouts = require("./layout.repository");
@@ -25,9 +22,6 @@ const createRepositories = (overrides = {}) => ({
     statusTransitions,
     deliveryAttempts,
     dlq,
-    providerCatalog,
-    providerConfigs,
-    senderIdentities,
     templates,
     templateVersions,
     layouts,

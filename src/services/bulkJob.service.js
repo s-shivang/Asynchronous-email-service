@@ -23,8 +23,6 @@ const createBulkJobService = ({ env, logger, db, repositories = createRepositori
         organization_id: row.organization_id,
         display_name: row.display_name,
         template_code: row.template_code,
-        sender_identity_id: row.sender_identity_id,
-        provider_config_id: row.provider_config_id,
         status: row.status,
         chunk_size: row.chunk_size,
         counts: {
@@ -61,13 +59,8 @@ const createBulkJobService = ({ env, logger, db, repositories = createRepositori
             throw error;
         }
 
-        if (body.sender_identity_id) {
-            const sender = await repositories.senderIdentities.findByIdInScope(db, { id: body.sender_identity_id, tenantId: scope.tenantId, organizationId: scope.organizationId });
-            if (!sender) throw AppError.unprocessable("sender_identity_id does not exist in this scope", [{ path: "sender_identity_id", message: "not found" }]);
-        }
-        if (body.provider_config_id) {
-            const config = await repositories.providerConfigs.findByIdInScope(db, { id: body.provider_config_id, tenantId: scope.tenantId, organizationId: scope.organizationId });
-            if (!config) throw AppError.unprocessable("provider_config_id does not exist in this scope", [{ path: "provider_config_id", message: "not found" }]);
+        if (body.sender_identity_id || body.provider_config_id) {
+            throw AppError.validation("sender_identity_id and provider_config_id are not supported", []);
         }
 
         const row = await repositories.bulkJobs.insert(db, {
@@ -80,8 +73,6 @@ const createBulkJobService = ({ env, logger, db, repositories = createRepositori
             templateCode: body.template_code,
             templateId: resolved.template.id,
             templateVersionId: resolved.version.id,
-            senderIdentityId: body.sender_identity_id ?? null,
-            providerConfigId: body.provider_config_id ?? null,
             status: "DRAFT",
             chunkSize: env.EMAIL_BULK_CHUNK_SIZE,
         });

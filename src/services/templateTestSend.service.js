@@ -68,8 +68,6 @@ const createTemplateTestSendService = ({ env, logger, db, repositories = createR
                 templateCode: template.template_code,
                 templateId: template.id,
                 templateVersionId: version.id,
-                providerConfigId: body.provider_config_id ?? null,
-                senderIdentityId: body.sender_identity_id ?? null,
                 classification: "TEST",
                 priority,
                 queueName: PRIORITY_TO_QUEUE[priority],

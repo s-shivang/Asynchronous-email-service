@@ -30,7 +30,7 @@ const createDeliveryAttemptService = ({ env, logger, db, repositories = createRe
      * all one transaction (spec §24: DLQ creation must be atomic with the
      * terminal transition).
      */
-    const finalizeTerminal = async ({ attemptId, attemptNo, email, requestId, workerId, attemptResult, errorClass, errorCode, errorMessage, retryable, terminalReason, provider, providerConfigId }) =>
+    const finalizeTerminal = async ({ attemptId, attemptNo, email, requestId, workerId, attemptResult, errorClass, errorCode, errorMessage, retryable, terminalReason, provider }) =>
         db.withTransaction(async (client) => {
             await repositories.deliveryAttempts.complete(client, {
                 id: attemptId,
@@ -42,7 +42,6 @@ const createDeliveryAttemptService = ({ env, logger, db, repositories = createRe
                 errorMessage,
                 retryable,
                 provider,
-                providerConfigId,
             });
 
             const updated = await repositories.emails.markFailedTerminalInScope(client, {
@@ -85,7 +84,7 @@ const createDeliveryAttemptService = ({ env, logger, db, repositories = createRe
             return { status: "FAILED_TERMINAL", email: updated, dlqEntry };
         });
 
-    const success = async ({ attemptId, attemptNo, email, requestId, workerId, providerMessageId, providerResponseReference, provider, providerConfigId, recipientOutcome }) =>
+    const success = async ({ attemptId, attemptNo, email, requestId, workerId, providerMessageId, providerResponseReference, provider, recipientOutcome }) =>
         db.withTransaction(async (client) => {
             await repositories.deliveryAttempts.complete(client, {
                 id: attemptId,
@@ -95,7 +94,6 @@ const createDeliveryAttemptService = ({ env, logger, db, repositories = createRe
                 retryable: false,
                 providerResponseReference: sanitizeReference(providerResponseReference),
                 provider,
-                providerConfigId,
             });
 
             const updated = await repositories.emails.markAcceptedInScope(client, {
@@ -161,7 +159,7 @@ const createDeliveryAttemptService = ({ env, logger, db, repositories = createRe
      * @param {{ error?: { code?, smtpCode?, message? } }} input error is the
      *   normalized signal already classified RETRYABLE by retry/retryClassifier.js
      */
-    const retryableFailure = async ({ attemptId, attemptNo, email, requestId, workerId, error, provider, providerConfigId }) => {
+    const retryableFailure = async ({ attemptId, attemptNo, email, requestId, workerId, error, provider }) => {
         const errorMessage = sanitizeMessage(error?.message);
         const errorCode = error?.code || error?.smtpCode ? String(error.code || error.smtpCode) : null;
 
@@ -180,7 +178,6 @@ const createDeliveryAttemptService = ({ env, logger, db, repositories = createRe
                 retryable: false, // ...but no further retry will occur: the budget is exhausted
                 terminalReason: "retry_budget_exhausted",
                 provider,
-                providerConfigId,
             });
         }
 
@@ -200,7 +197,6 @@ const createDeliveryAttemptService = ({ env, logger, db, repositories = createRe
                 retryable: true,
                 nextRetryAt,
                 provider,
-                providerConfigId,
             });
 
             const updated = await repositories.emails.markRetryWaitInScope(client, {
@@ -246,13 +242,11 @@ const createDeliveryAttemptService = ({ env, logger, db, repositories = createRe
         });
     };
 
-    const permanentFailure = ({ attemptId, attemptNo, email, requestId, workerId, error, provider, providerConfigId }) => {
+    const permanentFailure = ({ attemptId, attemptNo, email, requestId, workerId, error, provider }) => {
         logger.warn("attempt.permanent_failure", { emailId: email.id, attemptNo, workerId, errorCode: error?.code || error?.type });
-        // error.type may be a POLICY_TYPES member (e.g. UNAUTHORIZED_RAW_SEND,
-        // SENDER_NOT_ALLOWED) -- the schema's error_class check constraint
-        // supports 'POLICY' distinctly from 'PERMANENT' (migration 002), so
-        // preserve that distinction instead of collapsing every non-retryable
-        // outcome into PERMANENT.
+        // error.type may be a POLICY_TYPES member (e.g. UNAUTHORIZED_RAW_SEND)
+        // -- the schema's error_class check constraint supports 'POLICY'
+        // distinctly from 'PERMANENT', so preserve that distinction.
         const errorClass = error?.type && POLICY_TYPES.has(error.type) ? "POLICY" : "PERMANENT";
         return finalizeTerminal({
             attemptId,
@@ -267,11 +261,10 @@ const createDeliveryAttemptService = ({ env, logger, db, repositories = createRe
             retryable: false,
             terminalReason: error?.type || "permanent_failure",
             provider,
-            providerConfigId,
         });
     };
 
-    const ambiguousFailure = async ({ attemptId, attemptNo, email, requestId, workerId, error, providerResponseReference, provider, providerConfigId }) => {
+    const ambiguousFailure = async ({ attemptId, attemptNo, email, requestId, workerId, error, providerResponseReference, provider }) => {
         const errorMessage = sanitizeMessage(error?.message);
         return db.withTransaction(async (client) => {
             await repositories.deliveryAttempts.complete(client, {
@@ -284,7 +277,6 @@ const createDeliveryAttemptService = ({ env, logger, db, repositories = createRe
                 retryable: false,
                 providerResponseReference: sanitizeReference(providerResponseReference),
                 provider,
-                providerConfigId,
             });
 
             const updated = await repositories.emails.markDeliveryUnknownInScope(client, {

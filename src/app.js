@@ -11,8 +11,6 @@ const { createHealthRoutes } = require("./routes/health.routes");
 const { createInternalRoutes } = require("./routes/internal.routes");
 const { createInternalEmailRoutes } = require("./routes/internalEmail.routes");
 const { createInternalEmailDeliveryRoutes } = require("./routes/internalEmailDelivery.routes");
-const { createInternalProviderRoutes } = require("./routes/internalProvider.routes");
-const { createInternalSenderRoutes } = require("./routes/internalSender.routes");
 const { createInternalDlqRoutes } = require("./routes/internalDlq.routes");
 const { createInternalOutboxRoutes } = require("./routes/internalOutbox.routes");
 const { createInternalBulkRoutes } = require("./routes/internalBulk.routes");
@@ -65,19 +63,6 @@ const createApp = ({ env, logger, readiness, db, services, redisClient }) => {
         // today per the Phase 11 audit -- no speculative grant for a route
         // it doesn't use).
         app.use("/internal/emails", createInternalEmailRoutes({ env, services: emailServices }));
-        // Phase 4: provider/sender administration. Internal-service-scope
-        // only, same auth/scope chain as /internal/emails -- no BFF proxy
-        // route exists for these yet (spec §67, explicitly deferred to a
-        // later phase). Phase 13: explicitly bff-only -- Notification
-        // Service has no legitimate reason to read/mutate provider or
-        // sender configuration.
-        app.use("/internal/providers", requireCaller("bff"), createInternalProviderRoutes({ services: emailServices }));
-        app.use("/internal/senders", requireCaller("bff"), createInternalSenderRoutes({ services: emailServices }));
-        // Phase 6: delivery administration. Message list/attempts/
-        // transitions extend /internal/emails; DLQ list/detail/redrive and
-        // the optional delivery summary are their own mounts. Phase 13:
-        // bff-only -- these are admin/operator surfaces, not something
-        // Notification Service's own handoff flow ever needs.
         app.use("/internal/dlq", requireCaller("bff"), createInternalDlqRoutes({ env, services: emailServices }));
         // Phase 13: outbox admin visibility + PUBLISH_FAILED recovery -- bff-only.
         app.use("/internal/outbox", requireCaller("bff"), createInternalOutboxRoutes({ env, services: emailServices }));

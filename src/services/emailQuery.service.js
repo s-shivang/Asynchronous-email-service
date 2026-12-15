@@ -10,7 +10,6 @@ const presentRecipient = (row) => ({
     normalizedEmail: row.normalized_email,
     name: row.display_name,
     status: row.status,
-    providerRecipientId: row.provider_recipient_id,
     acceptedAt: iso(row.accepted_at),
     failedAt: iso(row.failed_at),
     errorCode: row.error_code,
@@ -41,7 +40,6 @@ const presentAttempt = (row) => ({
     id: row.id,
     attemptNo: row.attempt_no,
     provider: row.provider,
-    providerConfigId: row.provider_config_id,
     result: row.result,
     errorClass: row.error_class,
     errorCode: row.error_code,
@@ -49,8 +47,7 @@ const presentAttempt = (row) => ({
     startedAt: iso(row.started_at),
     completedAt: iso(row.completed_at),
     nextRetryAt: iso(row.next_retry_at),
-    // Already bounded/sanitized at write time (deliveryAttempt.service.js's
-    // sanitizeReference) -- never a raw SMTP transcript, never a credential.
+    // Bounded/sanitized at write time -- never a raw SMTP transcript or credential.
     providerResponseReference: row.provider_response_reference,
 });
 
@@ -87,8 +84,6 @@ const presentEmail = (row) => ({
     eventCode: row.event_code,
     templateCode: row.template_code,
     templateVersionId: row.template_version_id,
-    providerConfigId: row.provider_config_id,
-    senderIdentityId: row.sender_identity_id,
     classification: row.classification,
     priority: row.priority,
     queueName: row.queue_name,
@@ -124,8 +119,6 @@ const presentListRow = (row) => ({
     eventCode: row.event_code,
     templateCode: row.template_code,
     contentMode: row.content_mode,
-    providerConfigId: row.provider_config_id,
-    senderIdentityId: row.sender_identity_id,
     provider: row.provider,
     providerMessageId: row.provider_message_id,
     recipientCount: row.recipient_count,

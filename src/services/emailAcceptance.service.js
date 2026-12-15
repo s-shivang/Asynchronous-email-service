@@ -85,8 +85,6 @@ const createEmailAcceptanceService = ({
         templateCode: body.template_code ?? null,
         templateId: templateLock ? templateLock.templateId : null,
         templateVersionId: templateLock ? templateLock.templateVersionId : null,
-        providerConfigId: body.provider_config_id ?? null,
-        senderIdentityId: body.sender_identity_id ?? null,
         classification: body.classification,
         priority: body.priority,
         queueName: PRIORITY_TO_QUEUE[body.priority],

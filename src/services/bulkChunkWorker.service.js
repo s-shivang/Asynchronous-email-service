@@ -60,8 +60,6 @@ const createBulkChunkWorkerService = ({ env, logger, db, repositories = createRe
             recipients: [{ type: "to", email, name: recipient.recipient_name || undefined }],
             priority: "bulk",
             classification: "BULK",
-            sender_identity_id: job.sender_identity_id ?? undefined,
-            provider_config_id: job.provider_config_id ?? undefined,
             metadata: { bulk_job_id: String(job.id), bulk_recipient_id: String(recipient.id) },
         };
 
