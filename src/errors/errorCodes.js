@@ -9,12 +9,6 @@ const ERROR_CODES = Object.freeze({
     CONFLICT: { status: 409, message: "Request conflicts with current state" },
     IDEMPOTENCY_CONFLICT: { status: 409, message: "Idempotency-Key was already used with a different request" },
     UNPROCESSABLE: { status: 422, message: "Request is well-formed but cannot be processed" },
-    // Phase 11: a distinct 422 for "every recipient is suppressed" (Phase 10
-    // acceptance-time enforcement) -- same HTTP status as UNPROCESSABLE, but
-    // a caller (e.g. Notification Service) needs to tell "suppressed" apart
-    // from "invalid template data" machine-readably, without sniffing the
-    // error message. Never used for template/validation failures.
-    SUPPRESSED: { status: 422, message: "Every recipient is suppressed and cannot be sent to" },
     // Phase 13 (SMTP host SSRF / private-network policy): a tenant-supplied
     // SMTP host/IP is prohibited (private/loopback/link-local/metadata) or
     // its port is not on the allowed list. Never leaks WHICH internal IP or

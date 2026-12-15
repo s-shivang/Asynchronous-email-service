@@ -6,7 +6,7 @@ const { z } = require("zod");
 const { parseBigIntId } = require("./internalHeaders");
 const { parseEmailAddress } = require("../utils/emailAddress");
 
-const EMAIL_STATUSES = ["QUEUED", "PROCESSING", "RETRY_WAIT", "ACCEPTED", "DELIVERED", "PARTIALLY_DELIVERED", "BOUNCED", "COMPLAINED", "FAILED_TERMINAL", "CANCELLED", "SUPPRESSED", "DELIVERY_UNKNOWN"];
+const EMAIL_STATUSES = ["QUEUED", "PROCESSING", "RETRY_WAIT", "ACCEPTED", "FAILED_TERMINAL", "CANCELLED", "DELIVERY_UNKNOWN"];
 const PRIORITIES = ["critical", "transactional", "bulk"];
 const CONTENT_MODES = ["TEMPLATE", "RAW"];
 const DLQ_STATUSES = ["OPEN", "REDRIVEN", "RESOLVED"];

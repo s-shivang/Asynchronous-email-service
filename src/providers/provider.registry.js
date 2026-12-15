@@ -6,21 +6,14 @@
 // adapter registration), never touching anything above this boundary.
 const { isValidProvider } = require("./provider.interface");
 const { createSmtpAdapter } = require("./smtp/smtp.adapter");
-const { createResendAdapter } = require("./resend/resend.adapter");
 
 /**
  * @param {{ transportCache?: object, env?: object, logger?: object }} [deps]
- *   env/logger  threaded through to the SMTP destination policy check
- *               (see smtpDestinationPolicy.js); omit only from bare/test callers.
  * @returns {{ resolve: (providerCode: string) => object|null, supports: (providerCode: string) => boolean }}
  */
 const createProviderRegistry = ({ transportCache, env, logger } = {}) => {
     const factories = new Map([
         ["smtp", () => createSmtpAdapter({ transportCache, env, logger })],
-        // Workstream 4: first real API provider. No transportCache -- that
-        // concept is SMTP-specific (connection reuse); Resend is a single
-        // stateless HTTPS call per send.
-        ["resend", () => createResendAdapter({ env, logger })],
     ]);
 
     const resolve = (providerCode) => {

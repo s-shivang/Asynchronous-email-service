@@ -12,8 +12,6 @@ const senderIdentities = require("./senderIdentity.repository");
 const templates = require("./template.repository");
 const templateVersions = require("./templateVersion.repository");
 const layouts = require("./layout.repository");
-const webhookEvents = require("./webhookEvent.repository");
-const suppressions = require("./suppression.repository");
 const bulkJobs = require("./bulkJob.repository");
 const bulkRecipients = require("./bulkRecipient.repository");
 const bulkChunks = require("./bulkChunk.repository");
@@ -35,8 +33,6 @@ const createRepositories = (overrides = {}) => ({
     templates,
     templateVersions,
     layouts,
-    webhookEvents,
-    suppressions,
     bulkJobs,
     bulkRecipients,
     bulkChunks,

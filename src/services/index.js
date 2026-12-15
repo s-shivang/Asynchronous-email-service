@@ -10,10 +10,6 @@ const { createLayoutService } = require("./layout.service");
 const { createTemplateTestSendService } = require("./templateTestSend.service");
 const { createProviderRegistry } = require("../providers/provider.registry");
 const { createTransportCache } = require("../providers/smtp/smtp.transportFactory");
-const { createProviderWebhookRegistry } = require("../webhooks/providerWebhook.registry");
-const { createWebhookIngestionService } = require("./webhookIngestion.service");
-const { createSuppressionService } = require("./suppression.service");
-const { createWebhookEventAdminService } = require("./webhookEventAdmin.service");
 const { createOutboxAdminService } = require("./outboxAdmin.service");
 const { createTenantRateLimitService } = require("./tenantRateLimit.service");
 const { createAttachmentAdminService } = require("./attachmentAdmin.service");
@@ -33,11 +29,9 @@ const createEmailServices = ({ env, logger, db, repositories = createRepositorie
     // smtpDestinationPolicy.js).
     const transportCache = createTransportCache({ maxSize: env.EMAIL_PROVIDER_TRANSPORT_CACHE_SIZE, env, logger });
     const providerRegistry = createProviderRegistry({ transportCache, env, logger });
-    const webhookRegistry = createProviderWebhookRegistry({ env });
-    const suppression = createSuppressionService({ env, logger, db, repositories });
     const tenantRateLimitService = createTenantRateLimitService({ env, logger, redisClient });
     return {
-        acceptance: createEmailAcceptanceService({ env, logger, db, repositories, suppressionService: suppression, tenantRateLimitService }),
+        acceptance: createEmailAcceptanceService({ env, logger, db, repositories, tenantRateLimitService }),
         query: createEmailQueryService({ env, db, repositories }),
         cancellation: createEmailCancellationService({ logger, db, repositories }),
         providerConfig: createProviderConfigService({ env, logger, db, repositories, providerRegistry, transportCache }),
@@ -46,9 +40,6 @@ const createEmailServices = ({ env, logger, db, repositories = createRepositorie
         template: createTemplateService({ env, logger, db, repositories }),
         layout: createLayoutService({ logger, db, repositories }),
         templateTestSend: createTemplateTestSendService({ env, logger, db, repositories }),
-        webhookIngestion: createWebhookIngestionService({ env, logger, db, repositories, webhookRegistry }),
-        suppression,
-        webhookEventAdmin: createWebhookEventAdminService({ env, logger, db, repositories }),
         outboxAdmin: createOutboxAdminService({ env, logger, db, repositories }),
         attachmentAdmin: createAttachmentAdminService({ db, repositories }),
         platformAcceptance: createPlatformEmailAcceptanceService({ env, logger, db, repositories }),

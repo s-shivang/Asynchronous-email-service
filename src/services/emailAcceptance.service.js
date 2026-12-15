@@ -5,7 +5,6 @@ const { hashCanonical } = require("../utils/canonicalJson");
 const { createRepositories } = require("../repositories");
 const { createTemplateResolver, TemplateResolutionError } = require("../templates/templateResolver");
 const { validateVariableData } = require("../templates/templateVariables");
-const { createSuppressionService } = require("./suppression.service");
 const { reserveIdempotencyKey } = require("./idempotencyReservation");
 const { createTenantRateLimitService } = require("./tenantRateLimit.service");
 const { createAttachmentResolutionService } = require("./attachmentResolution.service");
@@ -33,7 +32,7 @@ const INITIAL_STATUS = "QUEUED";
  * to "no throttle", it never blocks acceptance; PostgreSQL commit below
  * remains the sole source of truth. Publishing PENDING outbox rows is Phase 3.
  *
- * @param {{ env: object, logger: object, db: { withTransaction: Function }, repositories?: object, suppressionService?: object, tenantRateLimitService?: object }} deps
+ * @param {{ env: object, logger: object, db: { withTransaction: Function }, repositories?: object, tenantRateLimitService?: object }} deps
  */
 const createEmailAcceptanceService = ({
     env,
@@ -41,7 +40,6 @@ const createEmailAcceptanceService = ({
     db,
     repositories = createRepositories(),
     templateResolver = createTemplateResolver({ db, repositories }),
-    suppressionService = createSuppressionService({ env, logger, db, repositories }),
     tenantRateLimitService = createTenantRateLimitService({ env, logger }),
     attachmentResolutionService = createAttachmentResolutionService({ env, logger, documentStorage: createDocumentStorage({ env, logger }) }),
 }) => {
@@ -131,15 +129,6 @@ const createEmailAcceptanceService = ({
         const templateLock = contentMode === "TEMPLATE" ? await resolveTemplateLock({ scope, body }) : null;
 
         const { recipients, duplicatesDropped } = normalizeRecipients(body.recipients);
-
-        // Suppression check (spec §19-22): applies uniformly regardless of
-        // classification -- TEST sends do NOT silently bypass suppression
-        // (spec §22). Resolved BEFORE the idempotency reservation, same as
-        // the template lock above, so a fully-suppressed send is rejected
-        // outright and never reserves a key or reaches email_outbox. Shared
-        // with templateTestSend.service.js via suppressionService.applySuppressionCheck
-        // -- never reimplemented inline a second time (Phase 13 hardening).
-        await suppressionService.applySuppressionCheck({ tenantId: scope.tenantId, organizationId: scope.organizationId, recipients });
 
         // Phase 14 (attachments): resolved BEFORE the idempotency
         // reservation, same tier as the template lock/suppression checks
