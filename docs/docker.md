@@ -1,29 +1,47 @@
-# Docker for dependencies (local development & integration tests)
+# Docker Compose Local Infrastructure
 
-The service itself runs natively (Node + PM2, matching every Triostack deployment). Docker provides only the
-dependencies. Docker 29.5 / Compose v5.1 are installed on this machine.
+Local development and integration tests run dependencies in Docker while the Node.js processes (`email-api`, `email-outbox`, `email-worker`, `email-bulk-worker`, `email-reconciliation`) run natively on your host via `npm` or `pm2`.
 
-`docker-compose.yml` (created in Phase 1):
+## Services (`docker-compose.yml`)
 
-| Service | Image | Host port | Purpose |
-|---|---|---|---|
-| `postgres` | `postgres:16-alpine` | `5440` → 5432 | database `triostack_email`, user/password `triostack` / `triostack` |
-| `redis` | `redis:7-alpine` | `6390` → 6379 | BullMQ, `--appendonly yes` |
-| `mailpit` | `axllent/mailpit` | `1025` SMTP, `8025` web UI | SMTP sink for local sends and integration tests (no real mail leaves the machine) |
+| Service | Container | Image | Host Port(s) | Purpose |
+|---|---|---|---|---|
+| PostgreSQL | `aes-postgres` | `postgres:16-alpine` | `5440 -> 5432` | Authoritative relational database |
+| Redis | `aes-redis` | `redis:7-alpine` | `6390 -> 6379` | BullMQ queues and Redis rate-limit token buckets |
+| Mailpit | `aes-mailpit` | `axllent/mailpit:latest` | `1025` (SMTP), `8025` (Web UI & API) | Local fake SMTP server & inbox inspector |
 
-Non-default host ports avoid clashing with any locally installed Postgres/Redis.
+## Quick Commands
 
 ```bash
-cd Desktop/service/asynchronous-email-service
+# Start all 3 dependencies
 docker compose up -d
+
+# Check container health
 docker compose ps
-npm run migrate
-npm run dev                 # PROCESS_ROLE=all
-# integration tests
-npm run test:integration
-# stop
-docker compose down         # add -v to wipe data
+
+# Stop containers (preserves volumes)
+docker compose down
+
+# Stop containers AND delete volumes (fresh database reset)
+docker compose down -v
 ```
 
-Optional `Dockerfile` + `docker-compose.full.yml` will run the three roles as containers for demo purposes only; PM2
-(`ecosystem.config.js`) remains the deployment path.
+## Customizing Ports & Credentials
+
+`docker-compose.yml` reads `COMPOSE_*` variables from `.env` automatically:
+
+```env
+COMPOSE_POSTGRES_DB=emaildb
+COMPOSE_POSTGRES_USER=postgres
+COMPOSE_POSTGRES_PASSWORD=bhavya
+COMPOSE_POSTGRES_PORT=5440
+COMPOSE_REDIS_PORT=6390
+COMPOSE_MAILPIT_SMTP_PORT=1025
+COMPOSE_MAILPIT_UI_PORT=8025
+```
+
+Ensure `DATABASE_URL` and `REDIS_URL` in `.env` match those credentials and ports.
+
+## Inspecting Sent Emails in Mailpit
+
+Open [http://127.0.0.1:8025](http://127.0.0.1:8025) in your browser to inspect every email delivered by `email-worker`, including headers (`From`, `To`, `Reply-To`), HTML body, and plain text body.

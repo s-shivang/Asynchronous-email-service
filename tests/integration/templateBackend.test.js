@@ -168,7 +168,7 @@ test("template resolution hierarchy: ORGANIZATION overrides TENANT, never cross-
 
     await assert.rejects(
         () => resolver.resolve({ tenantId: TENANT_B.tenantId, organizationId: TENANT_B.organizationId, templateCode: code }),
-        /not found/i
+        /no active template resolves/i
     );
 });
 

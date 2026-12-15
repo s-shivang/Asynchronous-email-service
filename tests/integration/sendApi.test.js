@@ -105,8 +105,8 @@ test("valid request -> 202 QUEUED, one message, recipients, transition, PENDING 
     assert.equal(message.caller, "bff");
     assert.equal(message.content_mode, "TEMPLATE");
     assert.equal(message.template_code, "payment_received");
-    assert.equal(message.subject, null); // nothing rendered in Phase 2
-    assert.equal(message.rendered_html, null);
+    assert.equal(message.subject, "Payment received");
+    assert.equal(message.rendered_html, "<p>Thanks Rahul</p>");
     assert.deepEqual(message.template_data, { customer_name: "Rahul", amount: 12500, invoice_number: "INV-1022" });
     assert.equal(message.queue_name, "email-transactional");
     assert.equal(message.idempotency_key, k);
