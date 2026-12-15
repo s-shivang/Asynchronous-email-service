@@ -9,14 +9,6 @@ const ERROR_CODES = Object.freeze({
     CONFLICT: { status: 409, message: "Request conflicts with current state" },
     IDEMPOTENCY_CONFLICT: { status: 409, message: "Idempotency-Key was already used with a different request" },
     UNPROCESSABLE: { status: 422, message: "Request is well-formed but cannot be processed" },
-    // Phase 13 (SMTP host SSRF / private-network policy): a tenant-supplied
-    // SMTP host/IP is prohibited (private/loopback/link-local/metadata) or
-    // its port is not on the allowed list. Never leaks WHICH internal IP or
-    // CIDR matched -- that detail is logged server-side only.
-    SMTP_DESTINATION_NOT_ALLOWED: { status: 422, message: "The configured SMTP destination is not permitted." },
-    // Phase 13 (spec §50): a durable, DB-backed abuse throttle -- distinct
-    // from PAYLOAD_TOO_LARGE/VALIDATION_ERROR since retrying immediately can
-    // never help; the caller must wait for the window to roll over.
     RATE_LIMITED: { status: 429, message: "Rate limit exceeded" },
     // Phase 13 (general per-tenant rate limiting): the admission-time
     // security/abuse throttle on POST /internal/emails -- distinct from

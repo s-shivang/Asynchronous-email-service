@@ -10,7 +10,6 @@ const presentRecipient = (row) => ({
     normalizedEmail: row.normalized_email,
     name: row.display_name,
     status: row.status,
-    providerRecipientId: row.provider_recipient_id,
     acceptedAt: iso(row.accepted_at),
     failedAt: iso(row.failed_at),
     errorCode: row.error_code,
@@ -24,19 +23,6 @@ const presentTransition = (row) => ({
     userId: row.user_id,
     requestId: row.request_id,
     at: iso(row.created_at),
-});
-
-const presentAttachment = (row) => ({
-    id: row.id,
-    storageProvider: row.storage_provider,
-    storageObjectId: row.storage_object_id,
-    originalFilename: row.original_filename,
-    contentType: row.content_type,
-    sizeBytes: row.size_bytes,
-    checksumSha256: row.checksum_sha256,
-    disposition: row.disposition,
-    contentId: row.content_id,
-    createdAt: iso(row.created_at),
 });
 
 const presentOutbox = (row) => ({
@@ -54,7 +40,6 @@ const presentAttempt = (row) => ({
     id: row.id,
     attemptNo: row.attempt_no,
     provider: row.provider,
-    providerConfigId: row.provider_config_id,
     result: row.result,
     errorClass: row.error_class,
     errorCode: row.error_code,
@@ -62,8 +47,7 @@ const presentAttempt = (row) => ({
     startedAt: iso(row.started_at),
     completedAt: iso(row.completed_at),
     nextRetryAt: iso(row.next_retry_at),
-    // Already bounded/sanitized at write time (deliveryAttempt.service.js's
-    // sanitizeReference) -- never a raw SMTP transcript, never a credential.
+    // Bounded/sanitized at write time -- never a raw SMTP transcript or credential.
     providerResponseReference: row.provider_response_reference,
 });
 
@@ -99,9 +83,7 @@ const presentEmail = (row) => ({
     caller: row.caller,
     eventCode: row.event_code,
     templateCode: row.template_code,
-    templateVersionId: row.template_version_id,
-    providerConfigId: row.provider_config_id,
-    senderIdentityId: row.sender_identity_id,
+    templateId: row.template_id,
     classification: row.classification,
     priority: row.priority,
     queueName: row.queue_name,
@@ -137,8 +119,6 @@ const presentListRow = (row) => ({
     eventCode: row.event_code,
     templateCode: row.template_code,
     contentMode: row.content_mode,
-    providerConfigId: row.provider_config_id,
-    senderIdentityId: row.sender_identity_id,
     provider: row.provider,
     providerMessageId: row.provider_message_id,
     recipientCount: row.recipient_count,
@@ -248,13 +228,12 @@ const createEmailQueryService = ({ db, env, repositories = createRepositories() 
     const getInScope = async ({ id, tenantId, organizationId }) => {
         const message = await repositories.emails.findByIdInScope(db, { id, tenantId, organizationId });
         if (!message) throw AppError.notFound("Email not found");
-        const [recipients, transitions, outbox, attempts, dlqEntries, attachments] = await Promise.all([
+        const [recipients, transitions, outbox, attempts, dlqEntries] = await Promise.all([
             repositories.recipients.listByEmailInScope(db, { emailId: id, tenantId, organizationId }),
             repositories.statusTransitions.listByEmailInScope(db, { emailId: id, tenantId, organizationId }),
             repositories.outbox.listByEmailInScope(db, { emailId: id, tenantId, organizationId }),
             repositories.deliveryAttempts.listByEmailInScope(db, { emailId: id, tenantId, organizationId }),
             repositories.dlq.findByEmailInScope(db, { emailId: id, tenantId, organizationId }),
-            repositories.attachments.listByEmailInScope(db, { emailId: id, tenantId, organizationId }),
         ]);
         return {
             email: presentEmail(message),
@@ -263,7 +242,6 @@ const createEmailQueryService = ({ db, env, repositories = createRepositories() 
             outbox: outbox.map(presentOutbox),
             attempts: attempts.map(presentAttempt),
             dlq: dlqEntries.map(presentDlqEntry),
-            attachments: attachments.map(presentAttachment),
         };
     };
 

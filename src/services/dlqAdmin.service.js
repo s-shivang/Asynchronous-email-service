@@ -6,7 +6,6 @@
 const { AppError } = require("../errors/AppError");
 const { createRepositories } = require("../repositories");
 const { presentDlqEntry, presentEmail, presentRecipient, presentAttempt, presentTransition } = require("./emailQuery.service");
-const { createProviderSelectionService, ProviderSelectionError } = require("./providerSelection.service");
 const { PRIORITY_TO_QUEUE, JOB_NAMES, buildJobId } = require("../config/queues");
 
 // Only a FAILED_TERMINAL message is redrive-eligible. This single check
@@ -17,10 +16,9 @@ const { PRIORITY_TO_QUEUE, JOB_NAMES, buildJobId } = require("../config/queues")
 const REDRIVE_ELIGIBLE_EMAIL_STATUS = "FAILED_TERMINAL";
 
 /**
- * @param {{ env: object, logger: object, db: object, repositories?: object,
- *           providerSelectionServiceFactory?: (deps: { db: object, repositories: object }) => object }} deps
+ * @param {{ env: object, logger: object, db: object, repositories?: object }} deps
  */
-const createDlqAdminService = ({ env, logger, db, repositories = createRepositories(), providerSelectionServiceFactory = createProviderSelectionService }) => {
+const createDlqAdminService = ({ env, logger, db, repositories = createRepositories() }) => {
     const defaultLimit = env.EMAIL_ADMIN_LIST_DEFAULT_LIMIT;
     const maxLimit = env.EMAIL_ADMIN_LIST_MAX_LIMIT;
 
@@ -97,29 +95,12 @@ const createDlqAdminService = ({ env, logger, db, repositories = createRepositor
             throw AppError.conflict(`Email ${email.id} is not in a redrivable state (current status: ${email.status})`);
         }
 
-        // Phase 7 boundary (spec §18): a TEMPLATE-mode message cannot be
-        // safely rendered yet. Never fake a render just because a DLQ entry
-        // exists -- reject with a clear, documented UNPROCESSABLE rather
-        // than pretending to redrive it.
-        if (email.content_mode !== "RAW") {
-            throw AppError.unprocessable(`Email ${email.id} has content_mode ${email.content_mode}; only RAW content is redrivable until template rendering ships`);
-        }
-
-        // Reuses Phase 4's providerSelection.service.js UNCHANGED -- the
-        // exact same provider/sender resolution + active/scope validation
-        // the live executor performs, so "provider config still exists",
-        // "provider active", "sender identity exists", "sender active", and
-        // "current provider/sender scope" (spec §17) are all covered by one
-        // call, never reimplemented here. Built against the SAME transaction
-        // client the email row is locked on, not the pool, so this read is
-        // part of the same atomic snapshot as the lock above.
-        try {
-            await providerSelectionServiceFactory({ db: client, repositories }).resolve({ email, tenantId, organizationId });
-        } catch (error) {
-            if (error instanceof ProviderSelectionError) {
-                throw AppError.unprocessable(`Email ${email.id} is not currently redrivable: ${error.message}`);
-            }
-            throw error;
+        // Both RAW and TEMPLATE emails store their immutable rendered snapshot
+        // on email_messages at acceptance time, so redrive always resends the
+        // exact originally accepted subject/HTML/text without re-reading templates.
+        const hasRenderedContent = Boolean(email.subject) && (email.rendered_html != null || email.rendered_text != null);
+        if (!hasRenderedContent) {
+            throw AppError.unprocessable(`Email ${email.id} has no accepted content snapshot available to redrive`);
         }
 
         return email;

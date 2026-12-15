@@ -4,11 +4,9 @@ const { normalizeRecipients, buildLogicalDefinition } = require("../validators/e
 const { hashCanonical } = require("../utils/canonicalJson");
 const { createRepositories } = require("../repositories");
 const { createTemplateResolver, TemplateResolutionError } = require("../templates/templateResolver");
-const { validateVariableData } = require("../templates/templateVariables");
+const { renderTemplate, TemplateRenderError } = require("../templates/templateRenderer");
 const { reserveIdempotencyKey } = require("./idempotencyReservation");
 const { createTenantRateLimitService } = require("./tenantRateLimit.service");
-const { createAttachmentResolutionService } = require("./attachmentResolution.service");
-const { createDocumentStorage } = require("../storage");
 
 const OPERATION = "send";
 const INITIAL_STATUS = "QUEUED";
@@ -41,7 +39,6 @@ const createEmailAcceptanceService = ({
     repositories = createRepositories(),
     templateResolver = createTemplateResolver({ db, repositories }),
     tenantRateLimitService = createTenantRateLimitService({ env, logger }),
-    attachmentResolutionService = createAttachmentResolutionService({ env, logger, documentStorage: createDocumentStorage({ env, logger }) }),
 }) => {
     const rawSendCallers = new Set(env.EMAIL_RAW_SEND_CALLERS);
 
@@ -52,15 +49,11 @@ const createEmailAcceptanceService = ({
     };
 
     /**
-     * TEMPLATE acceptance validation (spec §43-44): resolve the template
-     * hierarchy, require an active/published version, validate the supplied
-     * data against ITS variable schema, and reject before ever queueing --
-     * never enqueue obviously invalid template work. The resolved
-     * template_id/template_version_id are locked onto the message row so a
-     * later publish can never change what this queued email will render
-     * (spec §11/§42; see docs/phase-7-template-backend.md "Version freezing").
+     * Resolve and render TEMPLATE-mode emails at acceptance time so the
+     * rendered subject/HTML/text snapshot is frozen on email_messages.
+     * Updating or deleting the template later will never affect accepted emails.
      */
-    const resolveTemplateLock = async ({ scope, body }) => {
+    const resolveAndRenderTemplate = async ({ scope, body }) => {
         let resolved;
         try {
             resolved = await templateResolver.resolve({ tenantId: scope.tenantId, organizationId: scope.organizationId, templateCode: body.template_code });
@@ -70,14 +63,28 @@ const createEmailAcceptanceService = ({
             }
             throw error;
         }
-        const check = validateVariableData(resolved.version.variable_schema, body.data ?? {}, { mode: "strict" });
-        if (!check.ok) {
-            throw AppError.unprocessable("template variable validation failed", check.errors);
+        try {
+            const rendered = renderTemplate({
+                template: resolved.template,
+                data: body.data ?? {},
+                mode: "send",
+                maxHtmlBytes: env.EMAIL_RENDER_MAX_HTML_BYTES,
+            });
+            return {
+                templateId: resolved.template.id,
+                subject: rendered.subject,
+                renderedHtml: rendered.html,
+                renderedText: rendered.text,
+            };
+        } catch (error) {
+            if (error instanceof TemplateRenderError) {
+                throw AppError.unprocessable(error.message, error.errors);
+            }
+            throw error;
         }
-        return { templateId: resolved.template.id, templateVersionId: resolved.version.id };
     };
 
-    const buildMessageRow = ({ scope, body, contentMode, requestId, duplicatesDropped, templateLock }) => ({
+    const buildMessageRow = ({ scope, body, contentMode, requestId, duplicatesDropped, renderedTemplate }) => ({
         tenantId: scope.tenantId,
         organizationId: scope.organizationId,
         userId: scope.userId,
@@ -86,17 +93,14 @@ const createEmailAcceptanceService = ({
         caller: scope.caller,
         eventCode: body.event_code ?? null,
         templateCode: body.template_code ?? null,
-        templateId: templateLock ? templateLock.templateId : null,
-        templateVersionId: templateLock ? templateLock.templateVersionId : null,
-        providerConfigId: body.provider_config_id ?? null,
-        senderIdentityId: body.sender_identity_id ?? null,
+        templateId: renderedTemplate ? renderedTemplate.templateId : null,
         classification: body.classification,
         priority: body.priority,
         queueName: PRIORITY_TO_QUEUE[body.priority],
         contentMode,
-        subject: contentMode === "RAW" ? body.subject : null,
-        renderedHtml: contentMode === "RAW" ? body.html ?? null : null,
-        renderedText: contentMode === "RAW" ? body.text ?? null : null,
+        subject: renderedTemplate ? renderedTemplate.subject : body.subject,
+        renderedHtml: renderedTemplate ? renderedTemplate.renderedHtml : body.html ?? null,
+        renderedText: renderedTemplate ? renderedTemplate.renderedText : body.text ?? null,
         templateData: body.data ?? null,
         replyTo: body.reply_to ? body.reply_to.normalized : null,
         status: INITIAL_STATUS,
@@ -114,28 +118,16 @@ const createEmailAcceptanceService = ({
      * @returns {Promise<{ emailId: string, status: string, replayed: boolean }>}
      */
     const accept = async ({ scope, body, requestId }) => {
-        // Admission throttle FIRST (spec: general per-tenant rate limiting)
-        // -- a throttled request must cost nothing else: no template
-        // resolution, no suppression lookup, no idempotency reservation.
         await tenantRateLimitService.enforce({ tenantId: scope.tenantId, organizationId: scope.organizationId });
 
         const contentMode = body.template_code !== undefined ? "TEMPLATE" : "RAW";
         assertRawSendAllowed(scope, contentMode);
 
-        // Resolved BEFORE the transaction/idempotency reservation: an
-        // invalid template_code or failed variable validation must reject
-        // the request outright (spec §43), never reserve an idempotency key
-        // or touch email_outbox for work that can never be queued.
-        const templateLock = contentMode === "TEMPLATE" ? await resolveTemplateLock({ scope, body }) : null;
+        // Render before idempotency reservation so invalid template_code or
+        // missing variables reject immediately without reserving a key.
+        const renderedTemplate = contentMode === "TEMPLATE" ? await resolveAndRenderTemplate({ scope, body }) : null;
 
         const { recipients, duplicatesDropped } = normalizeRecipients(body.recipients);
-
-        // Phase 14 (attachments): resolved BEFORE the idempotency
-        // reservation, same tier as the template lock/suppression checks
-        // above -- a request with an invalid/oversized/wrong-tenant
-        // attachment must reserve nothing and reach email_outbox for
-        // nothing (spec 1.2's full acceptance-order checklist).
-        const resolvedAttachments = await attachmentResolutionService.resolveAttachments({ scope, attachments: body.attachments });
 
         const requestHash = hashCanonical(buildLogicalDefinition(body, recipients));
         const expiresAt = new Date(Date.now() + env.EMAIL_IDEMPOTENCY_TTL_DAYS * 24 * 3600 * 1000);
@@ -146,7 +138,7 @@ const createEmailAcceptanceService = ({
                 return { emailId: reservation.message.id, status: reservation.message.status, replayed: true };
             }
 
-            const message = await repositories.emails.insert(client, buildMessageRow({ scope, body, contentMode, requestId, duplicatesDropped, templateLock }));
+            const message = await repositories.emails.insert(client, buildMessageRow({ scope, body, contentMode, requestId, duplicatesDropped, renderedTemplate }));
 
             await repositories.recipients.insertMany(client, {
                 emailId: message.id,
@@ -154,15 +146,6 @@ const createEmailAcceptanceService = ({
                 organizationId: scope.organizationId,
                 recipients,
             });
-
-            if (resolvedAttachments.length) {
-                await repositories.attachments.insertMany(client, {
-                    emailId: message.id,
-                    tenantId: scope.tenantId,
-                    organizationId: scope.organizationId,
-                    attachments: resolvedAttachments,
-                });
-            }
 
             await repositories.statusTransitions.append(client, {
                 emailId: message.id,
@@ -210,7 +193,6 @@ const createEmailAcceptanceService = ({
             contentMode,
             recipientCount: recipients.length,
             duplicatesDropped,
-            attachmentCount: resolvedAttachments.length,
         });
 
         return outcome;

@@ -23,7 +23,7 @@ const create = async (db, { tenantId, organizationId, emailId, sourceQueue, term
 
 const findByEmailInScope = async (db, { emailId, tenantId, organizationId }) => {
     const result = await db.query(
-        `SELECT ${COLUMNS} FROM email_dlq_entries WHERE email_id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 ORDER BY id`,
+        `SELECT ${COLUMNS} FROM email_dlq_entries WHERE email_id = $1 AND tenant_id = $2 AND organization_id = $3 ORDER BY id`,
         [emailId, tenantId, organizationId]
     );
     return result.rows;
@@ -114,7 +114,7 @@ const resolveRedrivenByEmailInScope = async (db, { emailId, tenantId, organizati
     const result = await db.query(
         `UPDATE email_dlq_entries
          SET status = 'RESOLVED', resolved_at = now()
-         WHERE email_id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = 'REDRIVEN'
+         WHERE email_id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'REDRIVEN'
          RETURNING id`,
         [emailId, tenantId, organizationId]
     );

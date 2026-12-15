@@ -49,39 +49,21 @@ const COLUMNS = `id, tenant_id, organization_id, idempotency_key, operation, req
 /**
  * @returns {Promise<object|null>} the new row, or null if a row for this key already exists
  */
-// Phase 15 (platform/system email): a PLATFORM reservation has tenant_id =
-// organization_id = NULL. Plain SQL uniqueness/equality never treats NULL
-// as equal to NULL, so this table's uniqueness is enforced by an
-// EXPRESSION index over COALESCE(tenant_id, 0)/COALESCE(organization_id, 0)
-// (migration 012, replacing migration 002's plain multi-column UNIQUE
-// constraint -- same established pattern as email_templates'
-// uq_email_templates_scope_code) rather than a raw column-list constraint,
-// and ON CONFLICT below targets that exact expression so two concurrent
-// identical platform requests still collide correctly. Every read/update
-// predicate uses IS NOT DISTINCT FROM instead of `=` for the same reason.
 const insertIfAbsent = async (db, { tenantId, organizationId, idempotencyKey, operation, requestHash, expiresAt }) => {
     const result = await db.query(
         `INSERT INTO email_idempotency_keys (tenant_id, organization_id, idempotency_key, operation, request_hash, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (COALESCE(tenant_id, 0), COALESCE(organization_id, 0), idempotency_key) DO NOTHING
+         ON CONFLICT (tenant_id, organization_id, idempotency_key) DO NOTHING
          RETURNING ${COLUMNS}`,
         [tenantId, organizationId, idempotencyKey, operation, requestHash, expiresAt || null]
     );
     return result.rows[0] || null;
 };
 
-// Phase 15 hardening (review item 3, query-plan verification): this lookup
-// has no `id =` predicate to fall back on, so it genuinely NEEDS index
-// support -- and `tenant_id IS NOT DISTINCT FROM $1` does NOT match
-// migration 012's COALESCE(tenant_id, 0) expression index (proven with
-// EXPLAIN ANALYZE against a 100k-row synthetic table: it silently degraded
-// to a full sequential scan). Written in the exact COALESCE shape the index
-// was built on -- confirmed back to an Index Scan on
-// uq_email_idempotency_keys_scope at the same data volume.
 const findForUpdateInScope = async (db, { tenantId, organizationId, idempotencyKey }) => {
     const result = await db.query(
         `SELECT ${COLUMNS} FROM email_idempotency_keys
-         WHERE COALESCE(tenant_id, 0) = COALESCE($1::bigint, 0) AND COALESCE(organization_id, 0) = COALESCE($2::bigint, 0) AND idempotency_key = $3
+         WHERE tenant_id = $1 AND organization_id = $2 AND idempotency_key = $3
          FOR UPDATE`,
         [tenantId, organizationId, idempotencyKey]
     );
@@ -89,13 +71,13 @@ const findForUpdateInScope = async (db, { tenantId, organizationId, idempotencyK
 };
 
 const deleteByIdInScope = async (db, { id, tenantId, organizationId }) => {
-    await db.query(`DELETE FROM email_idempotency_keys WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3`, [id, tenantId, organizationId]);
+    await db.query(`DELETE FROM email_idempotency_keys WHERE id = $1 AND tenant_id = $2 AND organization_id = $3`, [id, tenantId, organizationId]);
 };
 
 const attachEmail = async (db, { id, tenantId, organizationId, emailId, responseSnapshot }) => {
     const result = await db.query(
         `UPDATE email_idempotency_keys SET email_id = $4, response_snapshot = $5::jsonb
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, emailId, JSON.stringify(responseSnapshot || {})]
     );

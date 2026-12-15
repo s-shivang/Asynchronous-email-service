@@ -145,7 +145,7 @@ const createEmailWorkerService = ({
             });
         }
 
-        const dispatch = { attemptId: attempt.id, attemptNo, email, requestId: email.request_id, workerId, provider: outcome.provider, providerConfigId: outcome.providerConfigId };
+        const dispatch = { attemptId: attempt.id, attemptNo, email, requestId: email.request_id, workerId, provider: outcome.provider };
         switch (outcome.outcome) {
             case "SUCCESS":
                 return deliveryAttemptService.success({ ...dispatch, providerMessageId: outcome.providerMessageId, providerResponseReference: outcome.providerResponseReference, recipientOutcome: outcome.recipientOutcome });

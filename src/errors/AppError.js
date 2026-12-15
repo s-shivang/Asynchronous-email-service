@@ -48,10 +48,6 @@ class AppError extends Error {
         return new AppError("UNPROCESSABLE", message, { details });
     }
 
-    static smtpDestinationNotAllowed(message) {
-        return new AppError("SMTP_DESTINATION_NOT_ALLOWED", message);
-    }
-
     static rateLimited(message) {
         return new AppError("RATE_LIMITED", message);
     }

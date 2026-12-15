@@ -7,6 +7,7 @@
 const path = require("path");
 const dotenv = require("dotenv");
 const { z } = require("zod");
+const { parseEmailAddress } = require("../utils/emailAddress");
 
 const PROCESS_ROLES = Object.freeze(["email-api", "email-outbox", "email-worker", "email-reconciliation", "email-bulk-worker"]);
 const LOG_LEVELS = Object.freeze(["debug", "info", "warn", "error"]);
@@ -78,27 +79,34 @@ const schema = z.object({
 
     // Internal service authentication (constant-time compared, never logged)
     INTERNAL_SERVICE_TOKEN: tokenVar,
-    INTERNAL_SERVICE_TOKEN_NOTIFICATION: z.preprocess(blankToUndefined, tokenVar.optional()),
-    // Phase 15 (Workstream 2, Platform/System Email): identity-service's own
-    // token, distinct from bff's and notification-service's -- it is granted
-    // exactly ONE operation (POST /internal/platform/emails), never
-    // provider/template/DLQ/outbox/tenant-send/suppression access.
-    INTERNAL_SERVICE_TOKEN_IDENTITY: z.preprocess(blankToUndefined, tokenVar.optional()),
 
-    // AES-256-GCM key for provider credentials at rest (used from Phase 4).
-    // Still required even under the multi-key keyring below: it is the
-    // implicit "default"-id key that every pre-rotation (v1 envelope) row
-    // was encrypted with, so it must keep validating on its own.
-    SECRET_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, "must be 64 hex characters (32 bytes)"),
-    // Workstream 3 (key rotation), both optional and both-or-neither (see
-    // superRefine below): a JSON object of keyId -> 64-hex-char key, plus
-    // which one of those ids new writes should use. See
-    // src/security/encryptionKeyring.js for the full contract. Never put a
-    // real production keyring casually into checked-in configuration --
-    // this is deployment-specific secret material like SECRET_ENCRYPTION_KEY
-    // itself, just structured as a set instead of one value.
-    SECRET_ENCRYPTION_KEYS: z.preprocess(blankToUndefined, z.string().optional()),
-    SECRET_ENCRYPTION_ACTIVE_KEY_ID: z.preprocess(blankToUndefined, z.string().optional()),
+    // Centralized SMTP provider configuration (credentials stay in env/secrets, never DB)
+    SMTP_HOST: z.preprocess(blankToUndefined, z.string().trim().min(1, "SMTP_HOST must not be empty").default("127.0.0.1")),
+    SMTP_PORT: intVar(1025, { min: 1, max: 65535 }),
+    SMTP_SECURE: boolVar(false),
+    SMTP_REQUIRE_TLS: boolVar(false),
+    SMTP_TLS_REJECT_UNAUTHORIZED: boolVar(true),
+    SMTP_TLS_SERVERNAME: z.preprocess(blankToUndefined, z.string().trim().min(1).max(255).optional()),
+    SMTP_USERNAME: z.preprocess(blankToUndefined, z.string().trim().min(1).max(320).optional()),
+    SMTP_PASSWORD: z.preprocess(blankToUndefined, z.string().min(1).max(1000).optional()),
+    SMTP_CONNECTION_TIMEOUT_MS: intVar(10000, { min: 100, max: 120000 }),
+    SMTP_GREETING_TIMEOUT_MS: intVar(10000, { min: 100, max: 120000 }),
+    SMTP_SOCKET_TIMEOUT_MS: intVar(30000, { min: 100, max: 300000 }),
+    SMTP_FROM_EMAIL: z.preprocess(
+        blankToUndefined,
+        z
+            .string()
+            .default("noreply@example.com")
+            .transform((value, ctx) => {
+                const parsed = parseEmailAddress(value);
+                if (!parsed.ok) {
+                    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `SMTP_FROM_EMAIL ${parsed.reason}` });
+                    return z.NEVER;
+                }
+                return parsed.normalized;
+            })
+    ),
+    SMTP_FROM_NAME: z.preprocess(blankToUndefined, z.string().trim().min(1).max(200).default("Email Delivery Service")),
 
     // HTTP hardening
     HTTP_BODY_LIMIT: z.preprocess(blankToUndefined, z.string().regex(/^\d+(kb|mb)$/i, "must look like 512kb or 1mb").default("1mb")),
@@ -184,15 +192,8 @@ const schema = z.object({
     // see docs/phase-4-smtp-provider.md "Stale PROCESSING reconciliation".
     EMAIL_PROCESSING_STALE_MS: intVar(300000, { min: 10000, max: 86400000 }),
     EMAIL_RECONCILIATION_POLL_INTERVAL_MS: intVar(60000, { min: 1000, max: 3600000 }),
-    // Phase 13 (idempotency TTL hardening): periodic cleanup of EXPIRED
-    // email_idempotency_keys reservations, run from this same role on its
-    // own (much slower) cadence -- not a new PM2 process. Bounded batch
-    // deletion (EMAIL_IDEMPOTENCY_CLEANUP_BATCH_SIZE rows per DELETE) so a
-    // large backlog is never a single giant statement.
     EMAIL_IDEMPOTENCY_CLEANUP_INTERVAL_MS: intVar(21600000, { min: 60000, max: 86400000 }),
     EMAIL_IDEMPOTENCY_CLEANUP_BATCH_SIZE: intVar(1000, { min: 1, max: 10000 }),
-    EMAIL_PROVIDER_TRANSPORT_CACHE_SIZE: intVar(50, { min: 1, max: 1000 }),
-    EMAIL_PROVIDER_TEST_TIMEOUT_MS: intVar(10000, { min: 1000, max: 120000 }),
 
     // Phase 6: delivery administration.
     // A DLQ entry may be manually redriven at most this many times before
@@ -235,81 +236,14 @@ const schema = z.object({
     // before the "fail open" fallback kicks in.
     EMAIL_RATE_LIMIT_REDIS_TIMEOUT_MS: intVar(150, { min: 10, max: 5000 }),
 
-    // Layer B: provider send throttling (max_concurrency / max_per_minute)
-    // is configured PER provider_config_id (see migration 010 and
-    // providerRequest.js) rather than by a single global env var -- distinct
-    // providers (and distinct tenants' own SMTP accounts) have distinct
-    // real-world limits. Same Redis-optional posture as Layer A: see
-    // providerThrottle.service.js.
-    EMAIL_PROVIDER_CONCURRENCY_SAFETY_TTL_MS: intVar(120000, { min: 5000, max: 600000 }),
-
-    // Phase 13 (SMTP host SSRF / private-network policy, review finding #7).
-    // Product decision: tenant-configured SMTP may only reach PUBLIC network
-    // destinations in production; private/loopback/link-local/metadata
-    // destinations are denied by default (see src/security/smtpDestinationPolicy.js).
-    // This flag has NO effect in production regardless of its value -- the
-    // ONLY way to reach a private destination there is
-    // EMAIL_SMTP_PRIVATE_ALLOWLIST, a platform/infrastructure-only control
-    // with no equivalent in the tenant-facing provider config schema.
-    // Defaults true so local dev/test (Mailpit at 127.0.0.1:1025) keeps
-    // working without extra configuration.
-    EMAIL_SMTP_ALLOW_PRIVATE_NETWORKS: boolVar(true),
-    // Comma-separated IPs/CIDRs a platform operator has explicitly vetted
-    // for a private enterprise relay -- bypasses the private-network block
-    // even in production. Empty by default.
-    EMAIL_SMTP_PRIVATE_ALLOWLIST: z.preprocess(blankToUndefined, z.string().default("")),
-    // Comma-separated SMTP destination ports. Deliberately a fixed allowlist
-    // (not "any 1-65535") to reduce network-probing capability; includes
-    // Mailpit's dev-only port (1025) so one static default works unchanged
-    // across dev/test/production.
-    EMAIL_SMTP_ALLOWED_PORTS: z.preprocess(blankToUndefined, z.string().default("25,465,587,2525,1025")),
-
-    // Phase 14 (attachments, Workstream 1). Deployment/product settings,
-    // not assumptions -- see attachmentResolution.service.js. Binaries are
-    // NEVER stored in PostgreSQL; every limit here bounds what the trusted
-    // document/storage service is allowed to report before this service
-    // will reference it in an email.
-    EMAIL_MAX_ATTACHMENTS: intVar(10, { min: 0, max: 100 }),
-    EMAIL_MAX_ATTACHMENT_BYTES: intVar(10485760, { min: 1024, max: 104857600 }),
-    EMAIL_MAX_TOTAL_ATTACHMENT_BYTES: intVar(20971520, { min: 1024, max: 209715200 }),
-    // Content-type allowlist (spec 1.4: "reject dangerous content according
-    // to your product policy"). Deliberately excludes executables and
-    // script-bearing types (no .exe/.js/.html/.svg) by default.
-    EMAIL_ATTACHMENT_ALLOWED_CONTENT_TYPES: z.preprocess(
-        blankToUndefined,
-        z
-            .string()
-            .default(
-                "application/pdf,image/png,image/jpeg,image/gif,image/webp,text/plain,text/csv,application/zip,application/msword,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            )
-    ),
-    // The trusted internal document/storage contract this service resolves
-    // storage_object_id against (spec 1.1). Unset (the default) disables
-    // attachments entirely -- a send carrying an `attachments` array fails
-    // fast and clearly rather than accepting a reference it could never
-    // actually fetch at send time (see disabledDocumentStorage.js).
-    EMAIL_DOCUMENT_STORAGE_BASE_URL: z.preprocess(blankToUndefined, z.string().url("must be a valid URL").optional()),
-    EMAIL_DOCUMENT_STORAGE_TOKEN: z.preprocess(blankToUndefined, tokenVar.optional()),
-    EMAIL_DOCUMENT_STORAGE_TIMEOUT_MS: intVar(5000, { min: 100, max: 60000 }),
-
-    // Phase 15 (Workstream 2, Platform/System Email). Governed template
-    // allowlist for POST /internal/platform/emails (spec 2.3: identity-service
-    // supplies variables only, never arbitrary RAW content). Using this
-    // service's existing underscore template_code convention (migration 006's
-    // CHECK constraint), not the spec's illustrative dotted examples.
-    EMAIL_PLATFORM_TEMPLATE_CODES: z.preprocess(
-        blankToUndefined,
-        z.string().default("auth_password_reset,auth_otp,auth_email_verification,auth_account_invitation,security_password_changed")
-    ),
-})
-    .refine((value) => !value.EMAIL_DOCUMENT_STORAGE_BASE_URL || Boolean(value.EMAIL_DOCUMENT_STORAGE_TOKEN), {
-        message: "EMAIL_DOCUMENT_STORAGE_TOKEN is required whenever EMAIL_DOCUMENT_STORAGE_BASE_URL is set",
-        path: ["EMAIL_DOCUMENT_STORAGE_TOKEN"],
-    })
-    .refine((value) => Boolean(value.SECRET_ENCRYPTION_KEYS) === Boolean(value.SECRET_ENCRYPTION_ACTIVE_KEY_ID), {
-        message: "SECRET_ENCRYPTION_KEYS and SECRET_ENCRYPTION_ACTIVE_KEY_ID must both be set, or neither (see src/security/encryptionKeyring.js)",
-        path: ["SECRET_ENCRYPTION_ACTIVE_KEY_ID"],
-    });
+    // Global SMTP sending rate limit shared across all worker instances and priority queues
+    EMAIL_SMTP_RATE_LIMIT_ENABLED: boolVar(true),
+    EMAIL_SMTP_RATE_LIMIT_PER_MINUTE: intVar(300, { min: 1, max: 1000000 }),
+    EMAIL_SMTP_RATE_LIMIT_BURST: intVar(50, { min: 1, max: 1000000 }),
+}).refine((value) => Boolean(value.SMTP_USERNAME) === Boolean(value.SMTP_PASSWORD), {
+    message: "SMTP_USERNAME and SMTP_PASSWORD must both be set, or neither",
+    path: ["SMTP_PASSWORD"],
+});
 
 class EnvValidationError extends Error {
     constructor(issues) {

@@ -15,7 +15,7 @@ const append = async (db, { emailId, tenantId, organizationId, fromStatus, toSta
 const listByEmailInScope = async (db, { emailId, tenantId, organizationId }) => {
     const result = await db.query(
         `SELECT ${COLUMNS} FROM email_status_transitions
-         WHERE email_id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3
+         WHERE email_id = $1 AND tenant_id = $2 AND organization_id = $3
          ORDER BY created_at, id`,
         [emailId, tenantId, organizationId]
     );
