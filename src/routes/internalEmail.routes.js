@@ -37,9 +37,9 @@ const createInternalEmailRoutes = ({ env, services }) => {
     const cancelSchema = z.object({ reason: z.string().trim().max(100).optional() }).strict();
     const listQuerySchema = buildMessageListQuerySchema({ maxLimit: env.EMAIL_ADMIN_LIST_MAX_LIMIT });
 
-    router.post("/", requireCaller("bff", "notification-service"), requireIdempotencyKey(), validateBody(sendSchema), asyncHandler(controller.accept));
+    router.post("/", requireCaller("bff"), requireIdempotencyKey(), validateBody(sendSchema), asyncHandler(controller.accept));
     router.get("/", requireCaller("bff"), validateQuery(listQuerySchema), asyncHandler(controller.list));
-    router.get("/:id", requireCaller("bff", "notification-service"), asyncHandler(controller.getById));
+    router.get("/:id", requireCaller("bff"), asyncHandler(controller.getById));
     router.get("/:id/attempts", requireCaller("bff"), asyncHandler(controller.getAttempts));
     router.get("/:id/transitions", requireCaller("bff"), asyncHandler(controller.getTransitions));
     router.post(

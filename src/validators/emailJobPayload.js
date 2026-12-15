@@ -11,20 +11,11 @@ const bigIntString = z.string().superRefine((value, ctx) => {
     if (!parsed.ok) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `must be a positive integer id (${parsed.reason})` });
 });
 
-// Phase 15 (Workstream 2, Platform/System Email): a PLATFORM-scoped
-// email_outbox row has tenant_id = organization_id = NULL (never a fake
-// tenant_id = 1 -- see migration 012), and the publisher copies those
-// columns verbatim into the job payload (outboxPublisher.service.js). Both
-// fields must therefore accept null as well as a real bigint string --
-// this validator's job is to reject a genuinely MALFORMED payload, not to
-// reject a legitimate platform send.
-const bigIntStringOrNull = z.union([bigIntString, z.null()]);
-
 const emailJobPayloadSchema = z
     .object({
         emailId: bigIntString,
-        tenantId: bigIntStringOrNull,
-        organizationId: bigIntStringOrNull,
+        tenantId: bigIntString,
+        organizationId: bigIntString,
         queueName: z.string().min(1).max(40),
         outboxId: bigIntString,
     })

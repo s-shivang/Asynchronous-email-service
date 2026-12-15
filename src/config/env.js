@@ -78,12 +78,6 @@ const schema = z.object({
 
     // Internal service authentication (constant-time compared, never logged)
     INTERNAL_SERVICE_TOKEN: tokenVar,
-    INTERNAL_SERVICE_TOKEN_NOTIFICATION: z.preprocess(blankToUndefined, tokenVar.optional()),
-    // Phase 15 (Workstream 2, Platform/System Email): identity-service's own
-    // token, distinct from bff's and notification-service's -- it is granted
-    // exactly ONE operation (POST /internal/platform/emails), never
-    // provider/template/DLQ/outbox/tenant-send/suppression access.
-    INTERNAL_SERVICE_TOKEN_IDENTITY: z.preprocess(blankToUndefined, tokenVar.optional()),
 
     // AES-256-GCM key for provider credentials at rest (used from Phase 4).
     // Still required even under the multi-key keyring below: it is the
@@ -263,49 +257,7 @@ const schema = z.object({
     // Mailpit's dev-only port (1025) so one static default works unchanged
     // across dev/test/production.
     EMAIL_SMTP_ALLOWED_PORTS: z.preprocess(blankToUndefined, z.string().default("25,465,587,2525,1025")),
-
-    // Phase 14 (attachments, Workstream 1). Deployment/product settings,
-    // not assumptions -- see attachmentResolution.service.js. Binaries are
-    // NEVER stored in PostgreSQL; every limit here bounds what the trusted
-    // document/storage service is allowed to report before this service
-    // will reference it in an email.
-    EMAIL_MAX_ATTACHMENTS: intVar(10, { min: 0, max: 100 }),
-    EMAIL_MAX_ATTACHMENT_BYTES: intVar(10485760, { min: 1024, max: 104857600 }),
-    EMAIL_MAX_TOTAL_ATTACHMENT_BYTES: intVar(20971520, { min: 1024, max: 209715200 }),
-    // Content-type allowlist (spec 1.4: "reject dangerous content according
-    // to your product policy"). Deliberately excludes executables and
-    // script-bearing types (no .exe/.js/.html/.svg) by default.
-    EMAIL_ATTACHMENT_ALLOWED_CONTENT_TYPES: z.preprocess(
-        blankToUndefined,
-        z
-            .string()
-            .default(
-                "application/pdf,image/png,image/jpeg,image/gif,image/webp,text/plain,text/csv,application/zip,application/msword,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            )
-    ),
-    // The trusted internal document/storage contract this service resolves
-    // storage_object_id against (spec 1.1). Unset (the default) disables
-    // attachments entirely -- a send carrying an `attachments` array fails
-    // fast and clearly rather than accepting a reference it could never
-    // actually fetch at send time (see disabledDocumentStorage.js).
-    EMAIL_DOCUMENT_STORAGE_BASE_URL: z.preprocess(blankToUndefined, z.string().url("must be a valid URL").optional()),
-    EMAIL_DOCUMENT_STORAGE_TOKEN: z.preprocess(blankToUndefined, tokenVar.optional()),
-    EMAIL_DOCUMENT_STORAGE_TIMEOUT_MS: intVar(5000, { min: 100, max: 60000 }),
-
-    // Phase 15 (Workstream 2, Platform/System Email). Governed template
-    // allowlist for POST /internal/platform/emails (spec 2.3: identity-service
-    // supplies variables only, never arbitrary RAW content). Using this
-    // service's existing underscore template_code convention (migration 006's
-    // CHECK constraint), not the spec's illustrative dotted examples.
-    EMAIL_PLATFORM_TEMPLATE_CODES: z.preprocess(
-        blankToUndefined,
-        z.string().default("auth_password_reset,auth_otp,auth_email_verification,auth_account_invitation,security_password_changed")
-    ),
 })
-    .refine((value) => !value.EMAIL_DOCUMENT_STORAGE_BASE_URL || Boolean(value.EMAIL_DOCUMENT_STORAGE_TOKEN), {
-        message: "EMAIL_DOCUMENT_STORAGE_TOKEN is required whenever EMAIL_DOCUMENT_STORAGE_BASE_URL is set",
-        path: ["EMAIL_DOCUMENT_STORAGE_TOKEN"],
-    })
     .refine((value) => Boolean(value.SECRET_ENCRYPTION_KEYS) === Boolean(value.SECRET_ENCRYPTION_ACTIVE_KEY_ID), {
         message: "SECRET_ENCRYPTION_KEYS and SECRET_ENCRYPTION_ACTIVE_KEY_ID must both be set, or neither (see src/security/encryptionKeyring.js)",
         path: ["SECRET_ENCRYPTION_ACTIVE_KEY_ID"],

@@ -26,19 +26,6 @@ const presentTransition = (row) => ({
     at: iso(row.created_at),
 });
 
-const presentAttachment = (row) => ({
-    id: row.id,
-    storageProvider: row.storage_provider,
-    storageObjectId: row.storage_object_id,
-    originalFilename: row.original_filename,
-    contentType: row.content_type,
-    sizeBytes: row.size_bytes,
-    checksumSha256: row.checksum_sha256,
-    disposition: row.disposition,
-    contentId: row.content_id,
-    createdAt: iso(row.created_at),
-});
-
 const presentOutbox = (row) => ({
     id: row.id,
     queueName: row.queue_name,
@@ -248,13 +235,12 @@ const createEmailQueryService = ({ db, env, repositories = createRepositories() 
     const getInScope = async ({ id, tenantId, organizationId }) => {
         const message = await repositories.emails.findByIdInScope(db, { id, tenantId, organizationId });
         if (!message) throw AppError.notFound("Email not found");
-        const [recipients, transitions, outbox, attempts, dlqEntries, attachments] = await Promise.all([
+        const [recipients, transitions, outbox, attempts, dlqEntries] = await Promise.all([
             repositories.recipients.listByEmailInScope(db, { emailId: id, tenantId, organizationId }),
             repositories.statusTransitions.listByEmailInScope(db, { emailId: id, tenantId, organizationId }),
             repositories.outbox.listByEmailInScope(db, { emailId: id, tenantId, organizationId }),
             repositories.deliveryAttempts.listByEmailInScope(db, { emailId: id, tenantId, organizationId }),
             repositories.dlq.findByEmailInScope(db, { emailId: id, tenantId, organizationId }),
-            repositories.attachments.listByEmailInScope(db, { emailId: id, tenantId, organizationId }),
         ]);
         return {
             email: presentEmail(message),
@@ -263,7 +249,6 @@ const createEmailQueryService = ({ db, env, repositories = createRepositories() 
             outbox: outbox.map(presentOutbox),
             attempts: attempts.map(presentAttempt),
             dlq: dlqEntries.map(presentDlqEntry),
-            attachments: attachments.map(presentAttachment),
         };
     };
 

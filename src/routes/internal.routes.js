@@ -18,7 +18,7 @@ const { requireCaller } = require("../middleware/requireCaller.middleware");
 const createInternalRoutes = () => {
     const router = express.Router();
 
-    router.get("/context", requireCaller("bff", "notification-service"), (req, res) => {
+    router.get("/context", requireCaller("bff"), (req, res) => {
         res.status(200).json({ success: true, data: req.internalContext });
     });
 

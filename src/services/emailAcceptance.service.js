@@ -7,8 +7,6 @@ const { createTemplateResolver, TemplateResolutionError } = require("../template
 const { validateVariableData } = require("../templates/templateVariables");
 const { reserveIdempotencyKey } = require("./idempotencyReservation");
 const { createTenantRateLimitService } = require("./tenantRateLimit.service");
-const { createAttachmentResolutionService } = require("./attachmentResolution.service");
-const { createDocumentStorage } = require("../storage");
 
 const OPERATION = "send";
 const INITIAL_STATUS = "QUEUED";
@@ -41,7 +39,6 @@ const createEmailAcceptanceService = ({
     repositories = createRepositories(),
     templateResolver = createTemplateResolver({ db, repositories }),
     tenantRateLimitService = createTenantRateLimitService({ env, logger }),
-    attachmentResolutionService = createAttachmentResolutionService({ env, logger, documentStorage: createDocumentStorage({ env, logger }) }),
 }) => {
     const rawSendCallers = new Set(env.EMAIL_RAW_SEND_CALLERS);
 
@@ -130,13 +127,6 @@ const createEmailAcceptanceService = ({
 
         const { recipients, duplicatesDropped } = normalizeRecipients(body.recipients);
 
-        // Phase 14 (attachments): resolved BEFORE the idempotency
-        // reservation, same tier as the template lock/suppression checks
-        // above -- a request with an invalid/oversized/wrong-tenant
-        // attachment must reserve nothing and reach email_outbox for
-        // nothing (spec 1.2's full acceptance-order checklist).
-        const resolvedAttachments = await attachmentResolutionService.resolveAttachments({ scope, attachments: body.attachments });
-
         const requestHash = hashCanonical(buildLogicalDefinition(body, recipients));
         const expiresAt = new Date(Date.now() + env.EMAIL_IDEMPOTENCY_TTL_DAYS * 24 * 3600 * 1000);
 
@@ -154,15 +144,6 @@ const createEmailAcceptanceService = ({
                 organizationId: scope.organizationId,
                 recipients,
             });
-
-            if (resolvedAttachments.length) {
-                await repositories.attachments.insertMany(client, {
-                    emailId: message.id,
-                    tenantId: scope.tenantId,
-                    organizationId: scope.organizationId,
-                    attachments: resolvedAttachments,
-                });
-            }
 
             await repositories.statusTransitions.append(client, {
                 emailId: message.id,
@@ -210,7 +191,6 @@ const createEmailAcceptanceService = ({
             contentMode,
             recipientCount: recipients.length,
             duplicatesDropped,
-            attachmentCount: resolvedAttachments.length,
         });
 
         return outcome;

@@ -18,7 +18,6 @@ const { createProviderSelectionService, ProviderSelectionError } = require("../s
 const { createProviderThrottleService } = require("../services/providerThrottle.service");
 const { createCredentialEncryption } = require("../security/credentialEncryption");
 const { loadEncryptionKeyring } = require("../security/encryptionKeyring");
-const { createDocumentStorage } = require("../storage");
 const { resolveConfigKit } = require("../providers/providerConfigKit.registry");
 const { ProviderError } = require("../providers/provider.errors");
 const { renderTemplate, TemplateRenderError } = require("../templates/templateRenderer");
@@ -38,7 +37,6 @@ const createSmtpEmailExecutor = ({
     providerRegistry,
     providerSelectionService = createProviderSelectionService({ db, repositories }),
     providerThrottleService = createProviderThrottleService({ env, logger }),
-    documentStorage = createDocumentStorage({ env, logger }),
 }) => {
     const credentialEncryption = createCredentialEncryption(loadEncryptionKeyring(env));
     const rawSendCallers = new Set(env.EMAIL_RAW_SEND_CALLERS);
@@ -190,23 +188,6 @@ const createSmtpEmailExecutor = ({
                 };
             }
 
-            // Phase 14 (attachments): loaded from the immutable snapshot
-            // rows written at acceptance time -- never re-resolved against
-            // the storage service's CURRENT state (spec: "the referenced
-            // attachment must remain readable", but WHAT it was is fixed at
-            // acceptance). Content itself is fetched lazily, once, only if
-            // the provider adapter actually needs bytes -- never buffered
-            // here, never persisted in PostgreSQL.
-            const attachmentRows = await repositories.attachments.listByEmailInScope(db, { emailId: email.id, tenantId, organizationId });
-            const attachments = attachmentRows.map((row) => ({
-                filename: row.original_filename,
-                contentType: row.content_type,
-                sizeBytes: row.size_bytes,
-                disposition: row.disposition,
-                contentId: row.content_id,
-                getStream: () => documentStorage.fetchContent({ storageObjectId: row.storage_object_id, tenantId, organizationId }),
-            }));
-
             const messageContext = {
                 config: decryptedConfig,
                 providerConfigId: providerConfig.id,
@@ -218,7 +199,6 @@ const createSmtpEmailExecutor = ({
                 text: renderedText || null,
                 recipients: recipients.map((recipient) => ({ email: recipient.email_address, type: recipient.recipient_type })),
                 emailId: email.id,
-                attachments,
             };
 
             try {

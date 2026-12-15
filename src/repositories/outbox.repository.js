@@ -18,7 +18,7 @@ const insertPending = async (db, { emailId, tenantId, organizationId, queueName,
 
 const listByEmailInScope = async (db, { emailId, tenantId, organizationId }) => {
     const result = await db.query(
-        `SELECT ${COLUMNS} FROM email_outbox WHERE email_id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 ORDER BY id`,
+        `SELECT ${COLUMNS} FROM email_outbox WHERE email_id = $1 AND tenant_id = $2 AND organization_id = $3 ORDER BY id`,
         [emailId, tenantId, organizationId]
     );
     return result.rows;
@@ -28,7 +28,7 @@ const listByEmailInScope = async (db, { emailId, tenantId, organizationId }) => 
 const cancelPendingByEmailInScope = async (db, { emailId, tenantId, organizationId }) => {
     const result = await db.query(
         `UPDATE email_outbox SET status = 'CANCELLED', cancelled_at = now()
-         WHERE email_id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = 'PENDING'
+         WHERE email_id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'PENDING'
          RETURNING id`,
         [emailId, tenantId, organizationId]
     );
@@ -84,7 +84,7 @@ const markPublished = async (db, { id, tenantId, organizationId }) => {
         `UPDATE email_outbox
          SET status = 'PUBLISHED', published_at = now(), attempt_count = attempt_count + 1,
              claimed_by = NULL, claimed_at = NULL
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = 'PENDING'
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'PENDING'
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId]
     );
@@ -110,7 +110,7 @@ const recordPublishFailure = async (db, { id, tenantId, organizationId, error, a
              last_error = $5,
              available_at = $6::timestamptz,
              claimed_by = NULL, claimed_at = NULL
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = 'PENDING'
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'PENDING'
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, maxAttempts, String(error || "").slice(0, 2000), availableAt]
     );

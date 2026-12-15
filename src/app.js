@@ -4,7 +4,6 @@ const { requestId } = require("./middleware/requestId.middleware");
 const { requestContext } = require("./middleware/requestContext.middleware");
 const { createInternalAuth } = require("./middleware/internalAuth.middleware");
 const { trustedScope } = require("./middleware/trustedScope.middleware");
-const { platformScope } = require("./middleware/platformScope.middleware");
 const { requireCaller } = require("./middleware/requireCaller.middleware");
 const { notFound } = require("./middleware/notFound.middleware");
 const { errorHandler } = require("./middleware/errorHandler.middleware");
@@ -16,8 +15,6 @@ const { createInternalProviderRoutes } = require("./routes/internalProvider.rout
 const { createInternalSenderRoutes } = require("./routes/internalSender.routes");
 const { createInternalDlqRoutes } = require("./routes/internalDlq.routes");
 const { createInternalOutboxRoutes } = require("./routes/internalOutbox.routes");
-const { createInternalPlatformEmailRoutes } = require("./routes/internalPlatformEmail.routes");
-const { createInternalAttachmentRoutes } = require("./routes/internalAttachment.routes");
 const { createInternalBulkRoutes } = require("./routes/internalBulk.routes");
 const { createInternalTemplateRoutes } = require("./routes/internalTemplate.routes");
 const { createInternalLayoutRoutes } = require("./routes/internalLayout.routes");
@@ -50,32 +47,6 @@ const createApp = ({ env, logger, readiness, db, services, redisClient }) => {
     app.use(requestContext({ logger }));
 
     app.use(createHealthRoutes({ env, readiness }));
-
-    // Phase 15 (Workstream 2, Platform/System Email): mounted BEFORE the
-    // generic tenant-scoped /internal chain below, with its OWN complete
-    // auth -> capability -> body-parsing -> scope chain. This is
-    // deliberate, not an oversight: the generic chain's trustedScope()
-    // treats X-Tenant-Id/X-Organization-Id as MANDATORY, which is exactly
-    // wrong for a route that must never let the caller supply (or omit)
-    // scope at all -- see platformScope.middleware.js. Registering it first
-    // means a request that matches this path is fully handled here and
-    // never reaches the generic chain afterward (Express tries mounted
-    // middleware in registration order). requireCaller("identity-service")
-    // is the ONLY grant on this mount -- identity-service gets nothing else
-    // (see internalPlatformEmail.routes.js's doc comment): no
-    // provider.manage, template.manage, DLQ, outbox, tenant send, or
-    // suppression admin, and bff/notification-service are not granted this
-    // route either.
-    if (emailServices) {
-        app.use(
-            "/internal/platform/emails",
-            createInternalAuth({ env }),
-            express.json({ limit: env.HTTP_BODY_LIMIT, strict: true, type: "application/json" }),
-            platformScope(),
-            requireCaller("identity-service"),
-            createInternalPlatformEmailRoutes({ env, services: emailServices })
-        );
-    }
 
     // Authentication strictly precedes scope parsing and body parsing: an
     // unauthenticated caller learns nothing about header rules or JSON limits.
@@ -110,10 +81,6 @@ const createApp = ({ env, logger, readiness, db, services, redisClient }) => {
         app.use("/internal/dlq", requireCaller("bff"), createInternalDlqRoutes({ env, services: emailServices }));
         // Phase 13: outbox admin visibility + PUBLISH_FAILED recovery -- bff-only.
         app.use("/internal/outbox", requireCaller("bff"), createInternalOutboxRoutes({ env, services: emailServices }));
-        // Phase 14 (attachments): retention-awareness for the document/
-        // storage service -- bff-only until a real document-service caller
-        // identity exists (see internalAttachment.routes.js).
-        app.use("/internal/attachments", requireCaller("bff"), createInternalAttachmentRoutes({ services: emailServices }));
         app.use("/internal/email-delivery", requireCaller("bff"), createInternalEmailDeliveryRoutes({ services: emailServices }));
         // Phase 7: canonical template backend. Same auth/scope chain as
         // every other /internal/* mount. Phase 13: bff-only -- template

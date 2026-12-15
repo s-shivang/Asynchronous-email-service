@@ -4,7 +4,7 @@
 // BIGINT columns come back from pg as strings and are never converted.
 
 const COLUMNS = `
-    id, scope_type, tenant_id, organization_id, user_id, actor_type, software_id, caller,
+    id, tenant_id, organization_id, user_id, actor_type, software_id, caller,
     event_code, template_code, template_id, template_version_id, provider_config_id, sender_identity_id,
     classification, priority, queue_name, content_mode, subject, rendered_html, rendered_text, template_data, reply_to,
     status, attempt_count, next_retry_at, idempotency_key, request_id,
@@ -15,26 +15,21 @@ const COLUMNS = `
 const CANCELLABLE_STATUSES = Object.freeze(["QUEUED", "RETRY_WAIT"]);
 
 const insert = async (db, message) => {
-    // scope_type inferred from tenant_id's nullity -- same reasoning as
-    // providerConfig.repository.js#insert (never trust a separately-passed
-    // flag that could drift from the actual tenantId/organizationId values).
-    const scopeType = message.tenantId == null ? "PLATFORM" : "TENANT_ORG";
     const result = await db.query(
         `INSERT INTO email_messages (
-            scope_type, tenant_id, organization_id, user_id, actor_type, software_id, caller,
+            tenant_id, organization_id, user_id, actor_type, software_id, caller,
             event_code, template_code, template_id, template_version_id, provider_config_id, sender_identity_id,
             classification, priority, queue_name, content_mode,
             subject, rendered_html, rendered_text, template_data, reply_to,
             status, idempotency_key, request_id, metadata
         ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7,
-            $8, $9, $10, $11, $12, $13,
-            $14, $15, $16, $17,
-            $18, $19, $20, $21::jsonb, $22,
-            $23, $24, $25, $26::jsonb
+            $1, $2, $3, $4, $5, $6,
+            $7, $8, $9, $10, $11, $12,
+            $13, $14, $15, $16,
+            $17, $18, $19, $20::jsonb, $21,
+            $22, $23, $24, $25::jsonb
         ) RETURNING ${COLUMNS}`,
         [
-            scopeType,
             message.tenantId,
             message.organizationId,
             message.userId,
@@ -65,19 +60,10 @@ const insert = async (db, message) => {
     return result.rows[0];
 };
 
-// Phase 15 (platform/system email): a PLATFORM-scoped row has tenant_id =
-// organization_id = NULL by construction (never a fake tenant_id = 1 --
-// see migration 012's ck_email_messages_scope). Plain `=` never matches
-// NULL against NULL, so every single-row lookup/transition below compares
-// with `IS NOT DISTINCT FROM` instead -- identical to `=` for the ordinary
-// non-null TENANT_ORG case, and correctly matches a PLATFORM row's NULL
-// scope columns. List/admin filter queries are untouched: they are only
-// ever called with a real, authenticated tenant's non-null tenantId/
-// organizationId, never null.
 const findByIdInScope = async (db, { id, tenantId, organizationId }) => {
     const result = await db.query(
         `SELECT ${COLUMNS} FROM email_messages
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND deleted_at IS NULL`,
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND deleted_at IS NULL`,
         [id, tenantId, organizationId]
     );
     return result.rows[0] || null;
@@ -87,7 +73,7 @@ const findByIdInScope = async (db, { id, tenantId, organizationId }) => {
 const lockByIdInScope = async (db, { id, tenantId, organizationId }) => {
     const result = await db.query(
         `SELECT ${COLUMNS} FROM email_messages
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND deleted_at IS NULL
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND deleted_at IS NULL
          FOR UPDATE`,
         [id, tenantId, organizationId]
     );
@@ -98,7 +84,7 @@ const markCancelledInScope = async (db, { id, tenantId, organizationId }) => {
     const result = await db.query(
         `UPDATE email_messages
          SET status = 'CANCELLED', cancelled_at = now()
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3
            AND status = ANY($4::text[])
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, CANCELLABLE_STATUSES]
@@ -129,7 +115,7 @@ const claimForProcessingInScope = async (db, { id, tenantId, organizationId }) =
     const result = await db.query(
         `UPDATE email_messages
          SET status = 'PROCESSING', attempt_count = attempt_count + 1
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3
            AND deleted_at IS NULL AND status = ANY($4::text[])
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, CLAIMABLE_STATUSES]
@@ -143,7 +129,7 @@ const markAcceptedInScope = async (db, { id, tenantId, organizationId, provider,
          SET status = 'ACCEPTED', provider_submitted_at = now(), provider_accepted_at = now(),
              provider = $4, provider_message_id = $5, last_error_code = NULL, last_error_message = NULL,
              submission_started_at = NULL
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = 'PROCESSING'
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'PROCESSING'
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, provider ?? null, providerMessageId ?? null]
     );
@@ -155,25 +141,18 @@ const markRetryWaitInScope = async (db, { id, tenantId, organizationId, nextRetr
         `UPDATE email_messages
          SET status = 'RETRY_WAIT', next_retry_at = $4, last_error_code = $5, last_error_message = $6,
              submission_started_at = NULL
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = 'PROCESSING'
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'PROCESSING'
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, nextRetryAt, errorCode ?? null, errorMessage ?? null]
     );
     return result.rows[0] || null;
 };
 
-/**
- * Phase 6: DLQ redrive's FAILED_TERMINAL -> RETRY_WAIT transition. Distinct
- * from markRetryWaitInScope, which guards on status = 'PROCESSING' (Phase
- * 3's retryableFailure(), called while the worker still holds the message
- * mid-attempt) -- a redrive starts from FAILED_TERMINAL instead, so it needs
- * its own guard rather than reusing that one with a weakened predicate.
- */
 const markRedrivenToRetryWaitInScope = async (db, { id, tenantId, organizationId, nextRetryAt }) => {
     const result = await db.query(
         `UPDATE email_messages
          SET status = 'RETRY_WAIT', next_retry_at = $4, failed_at = NULL, submission_started_at = NULL
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = 'FAILED_TERMINAL'
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'FAILED_TERMINAL'
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, nextRetryAt]
     );
@@ -185,7 +164,7 @@ const markFailedTerminalInScope = async (db, { id, tenantId, organizationId, err
         `UPDATE email_messages
          SET status = 'FAILED_TERMINAL', failed_at = now(), next_retry_at = NULL,
              last_error_code = $4, last_error_message = $5, submission_started_at = NULL
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = 'PROCESSING'
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'PROCESSING'
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, errorCode ?? null, errorMessage ?? null]
     );
@@ -197,44 +176,29 @@ const markDeliveryUnknownInScope = async (db, { id, tenantId, organizationId, er
         `UPDATE email_messages
          SET status = 'DELIVERY_UNKNOWN', next_retry_at = NULL, last_error_message = $4,
              submission_started_at = NULL
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = 'PROCESSING'
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'PROCESSING'
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, errorMessage ?? null]
     );
     return result.rows[0] || null;
 };
 
-/**
- * Phase 7: persist the rendered snapshot for a TEMPLATE-mode email
- * immediately before provider submission (spec §12/§41) -- guarded on
- * status = 'PROCESSING' like every other in-flight write, run from the SAME
- * `db` handle as the rest of the current claim episode. Idempotent by
- * construction: the same locked template_version_id + template_data always
- * renders identically, so re-running this on a retry is harmless.
- */
 const setRenderedContentInScope = async (db, { id, tenantId, organizationId, subject, renderedHtml, renderedText }) => {
     const result = await db.query(
         `UPDATE email_messages
          SET subject = $4, rendered_html = $5, rendered_text = $6
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = 'PROCESSING'
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'PROCESSING'
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, subject, renderedHtml, renderedText]
     );
     return result.rows[0] || null;
 };
 
-/**
- * Durable "provider invocation marker" (Phase 4 spec §46/§47): set in its
- * own statement IMMEDIATELY BEFORE the SMTP call, never batched with the
- * claim transaction. Guarded on status = 'PROCESSING' AND
- * submission_started_at IS NULL so a stale/duplicate call can never
- * overwrite an earlier marker's timestamp.
- */
 const markSubmissionStartedInScope = async (db, { id, tenantId, organizationId }) => {
     const result = await db.query(
         `UPDATE email_messages
          SET submission_started_at = now()
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3
            AND status = 'PROCESSING' AND submission_started_at IS NULL
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId]

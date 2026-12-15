@@ -32,7 +32,7 @@ const complete = async (
          SET completed_at = now(), result = $4, error_class = $5, error_code = $6, error_message = $7,
              retryable = $8, next_retry_at = $9, provider_response_reference = $10,
              provider = COALESCE($11, provider), provider_config_id = COALESCE($12, provider_config_id)
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3
+         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3
          RETURNING ${COLUMNS}`,
         [
             id,
@@ -55,7 +55,7 @@ const complete = async (
 const listByEmailInScope = async (db, { emailId, tenantId, organizationId }) => {
     const result = await db.query(
         `SELECT ${COLUMNS} FROM email_delivery_attempts
-         WHERE email_id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3
+         WHERE email_id = $1 AND tenant_id = $2 AND organization_id = $3
          ORDER BY attempt_no`,
         [emailId, tenantId, organizationId]
     );
@@ -66,7 +66,7 @@ const listByEmailInScope = async (db, { emailId, tenantId, organizationId }) => 
 const findLatestIncompleteByEmailInScope = async (db, { emailId, tenantId, organizationId }) => {
     const result = await db.query(
         `SELECT ${COLUMNS} FROM email_delivery_attempts
-         WHERE email_id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND completed_at IS NULL
+         WHERE email_id = $1 AND tenant_id = $2 AND organization_id = $3 AND completed_at IS NULL
          ORDER BY attempt_no DESC
          LIMIT 1`,
         [emailId, tenantId, organizationId]

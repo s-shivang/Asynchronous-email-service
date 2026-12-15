@@ -56,7 +56,7 @@ const groupRecipients = (recipients) => {
  */
 const createSmtpAdapter = ({ transportCache = defaultTransportCache, env, logger } = {}) => {
     const send = async (messageContext) => {
-        const { config, from, replyTo, subject, html, text, recipients, providerConfigId, secretFingerprint, attachments = [] } = messageContext;
+        const { config, from, replyTo, subject, html, text, recipients, providerConfigId, secretFingerprint } = messageContext;
         // Deliberately OUTSIDE the sendMail try/catch below: a destination-
         // policy rejection here is thrown directly as a ProviderError, never
         // routed through normalizeSmtpError (which expects a raw Nodemailer/
@@ -70,27 +70,6 @@ const createSmtpAdapter = ({ transportCache = defaultTransportCache, env, logger
         }
         const { to, cc, bcc } = groupRecipients(recipients);
 
-        // Phase 14 (attachments): the canonical model's `getStream()` is
-        // resolved to an actual stream HERE, once, immediately before the
-        // provider call -- never eagerly at message-context build time, and
-        // never buffered into memory whole. A fetch failure (storage
-        // temporarily unreachable) surfaces through the SAME try/catch as
-        // any other send-time failure below.
-        let nodemailerAttachments;
-        try {
-            nodemailerAttachments = await Promise.all(
-                attachments.map(async (attachment) => ({
-                    filename: attachment.filename,
-                    content: await attachment.getStream(),
-                    contentType: attachment.contentType,
-                    cid: attachment.contentId || undefined,
-                    contentDisposition: attachment.disposition === "INLINE" ? "inline" : "attachment",
-                }))
-            );
-        } catch (error) {
-            throw normalizeSmtpError(error);
-        }
-
         let info;
         try {
             info = await transport.sendMail({
@@ -102,7 +81,6 @@ const createSmtpAdapter = ({ transportCache = defaultTransportCache, env, logger
                 subject,
                 html: html || undefined,
                 text: text || undefined,
-                attachments: nodemailerAttachments.length ? nodemailerAttachments : undefined,
             });
         } catch (error) {
             throw normalizeSmtpError(error);

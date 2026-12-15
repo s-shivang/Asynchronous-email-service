@@ -1,6 +1,5 @@
 const emails = require("./email.repository");
 const recipients = require("./recipient.repository");
-const attachments = require("./attachment.repository");
 const outbox = require("./outbox.repository");
 const idempotency = require("./idempotency.repository");
 const statusTransitions = require("./statusTransition.repository");
@@ -21,7 +20,6 @@ const bulkChunks = require("./bulkChunk.repository");
 const createRepositories = (overrides = {}) => ({
     emails,
     recipients,
-    attachments,
     outbox,
     idempotency,
     statusTransitions,

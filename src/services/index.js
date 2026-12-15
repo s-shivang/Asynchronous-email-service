@@ -12,8 +12,6 @@ const { createProviderRegistry } = require("../providers/provider.registry");
 const { createTransportCache } = require("../providers/smtp/smtp.transportFactory");
 const { createOutboxAdminService } = require("./outboxAdmin.service");
 const { createTenantRateLimitService } = require("./tenantRateLimit.service");
-const { createAttachmentAdminService } = require("./attachmentAdmin.service");
-const { createPlatformEmailAcceptanceService } = require("./platformEmailAcceptance.service");
 const { createBulkJobService } = require("./bulkJob.service");
 
 /**
@@ -41,8 +39,6 @@ const createEmailServices = ({ env, logger, db, repositories = createRepositorie
         layout: createLayoutService({ logger, db, repositories }),
         templateTestSend: createTemplateTestSendService({ env, logger, db, repositories }),
         outboxAdmin: createOutboxAdminService({ env, logger, db, repositories }),
-        attachmentAdmin: createAttachmentAdminService({ db, repositories }),
-        platformAcceptance: createPlatformEmailAcceptanceService({ env, logger, db, repositories }),
         bulkJob: createBulkJobService({ env, logger, db, repositories }),
     };
 };
