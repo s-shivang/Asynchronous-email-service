@@ -1,86 +1,128 @@
-# API Route Map
+# API Endpoint Reference
 
-Base URL (local): `http://127.0.0.1:9120`. All routes except `/health`, `/ready`, `/webhooks/*` require the trusted header
-contract in `architecture.md §2`. Permission codes apply to `/api/email/*` only (via `X-Permission-Mode/Codes`).
+Base URL (local): `http://127.0.0.1:9120`
 
-## Health
+All `/internal/*` endpoints require valid BFF authentication (`Authorization: Bearer <INTERNAL_SERVICE_TOKEN>`) and scope headers:
+- `X-Tenant-Id: <positive integer>`
+- `X-Organization-Id: <positive integer>`
+- Optional: `X-User-Id`, `X-Actor-Type`, `X-Software-Id`, `X-Request-Id`
 
-| Method | Path | Notes |
-|---|---|---|
-| GET | `/health` | liveness `{ status:"ok", service, role, version }` |
-| GET | `/ready` | checks DB (`SELECT 1`), Redis ping, migration state; 503 when any is down |
+---
 
-## Internal (trusted service callers: BFF, Notification Service)
+## Health & Diagnostics
 
-| Method | Path | Phase | Notes |
+| Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/internal/emails` | 2 | 202 `{ email_id, status:"QUEUED" }` after durable commit. Body: `event_code?`, `template_code` **or** restricted raw `{ subject, html?, text? }` (raw allowed only for callers listed in `EMAIL_RAW_SEND_CALLERS`), `recipients[{type,email,name?}]`, `data{}`, `priority`, `sender_identity_id?`, `provider_config_id?`, `reply_to?`, `classification?`, `metadata?`. Never accepts `password`. |
-| GET | `/internal/emails/:id` | 2 | scoped status + recipients |
-| POST | `/internal/emails/:id/cancel` | 2 | 200 only when status ∈ QUEUED/RETRY_WAIT; 409 otherwise |
-| POST | `/internal/emails/bulk` | Bulk | 202 `{ bulk_job_id, status:"QUEUED" }`; `Idempotency-Key` required |
-| GET | `/internal/emails/bulk/:bulkJobId` | Bulk | counts + status |
-| POST | `/internal/emails/bulk/:bulkJobId/cancel` | Bulk | best effort → `CANCELLING` |
+| `GET` | `/health` | Public | Liveness check (`{ status: "healthy", service, role, timestamp }`) |
+| `GET` | `/ready` | Public | Readiness check (`database`, `redis`, `queues`, `migrations`) |
+| `GET` | `/internal/context` | BFF (non-prod only) | Echoes parsed `req.internalContext` for local verification |
 
-## Management (`/api/email/*`, BFF-only)
+---
 
-| Method | Path | Permission | Phase |
+## Email Acceptance & Queries (`/internal/emails`)
+
+| Method | Path | Headers | Description |
 |---|---|---|---|
-| GET | `/api/email/messages` | `email_delivery.view` | 6 |
-| GET | `/api/email/messages/:id` | `email_delivery.view` | 6 |
-| POST | `/api/email/messages/:id/cancel` | `email_delivery.view` + `email_dlq.manage` | 6 |
-| POST | `/api/email/messages/:id/redrive` | `email_dlq.manage` | 6 |
-| POST | `/api/email/messages/bulk-archive` | `email_messages.bulk_archive` | Bulk |
-| POST | `/api/email/messages/bulk-delete` | `email_messages.bulk_delete` | Bulk |
-| POST | `/api/email/send` | `email_templates.test_send` *(interim: mirrors legacy modal send; final code decided in Phase 12)* | 12 |
-| GET | `/api/email/dlq` | `email_dlq.manage` | 6 |
-| GET | `/api/email/dlq/:id` | `email_dlq.manage` | 6 |
-| POST | `/api/email/dlq/:id/redrive` | `email_dlq.manage` | 6 |
-| POST | `/api/email/dlq/:id/resolve` | `email_dlq.manage` | 6 |
-| GET/POST | `/api/email/providers` | `email_providers.manage` (GET also allowed with `email_templates.view` for pickers, redacted) | 4 |
-| GET/PATCH/DELETE | `/api/email/providers/:id` | `email_providers.manage` (DELETE = archive) | 4 |
-| POST | `/api/email/providers/:id/test` | `email_providers.manage` | 4 |
-| GET/POST | `/api/email/senders` | `email_senders.manage` (GET also with `email_templates.view`) | 4 |
-| GET/PATCH/DELETE | `/api/email/senders/:id` | `email_senders.manage` | 4 |
-| POST | `/api/email/senders/:id/verify` | `email_senders.manage` | 9 |
-| GET/POST | `/api/email/templates` | `email_templates.view` / `email_templates.create` | 7 |
-| GET/PATCH | `/api/email/templates/:id` | `email_templates.view` / `email_templates.edit` | 7 |
-| POST | `/api/email/templates/:id/preview` | `email_templates.view` | 7 |
-| POST | `/api/email/templates/:id/test-send` | `email_templates.test_send` | 7 |
-| POST | `/api/email/templates/:id/publish` | `email_templates.publish` | 7 |
-| POST | `/api/email/templates/:id/rollback` | `email_templates.publish` | 7 |
-| GET | `/api/email/templates/:id/versions` | `email_templates.view` | 7 |
-| GET | `/api/email/templates/:id/versions/:versionId` | `email_templates.view` | 7 |
-| POST | `/api/email/templates/:id/archive` | `email_templates.publish` | 7 |
-| POST | `/api/email/templates/bulk-archive` | `email_templates.publish` | 7 |
-| GET/POST | `/api/email/layouts` | `email_templates.view` / `email_templates.edit` | 7 |
-| GET/PATCH | `/api/email/layouts/:id`, POST `/publish` | `email_templates.edit` / `publish` | 7 |
-| GET/POST | `/api/email/suppressions` | `email_delivery.view` / `email_dlq.manage` | 10 |
-| DELETE | `/api/email/suppressions/:id` | `email_dlq.manage` (deactivate) | 10 |
-| GET | `/api/email/bulk-jobs` | `email_delivery.view` | Bulk |
-| POST | `/api/email/bulk-jobs` | `email_bulk.send` | Bulk |
-| GET | `/api/email/bulk-jobs/:id` | `email_delivery.view` | Bulk |
-| GET | `/api/email/bulk-jobs/:id/recipients` | `email_delivery.view` | Bulk |
-| POST | `/api/email/bulk-jobs/:id/cancel` | `email_bulk.cancel` | Bulk |
-| GET | `/api/email/stats/overview` | `email_delivery.view` | 9 |
+| `POST` | `/internal/emails` | `Idempotency-Key` | Accept RAW or TEMPLATE email into PostgreSQL transactional outbox (`202 QUEUED`, or `200` + `Idempotent-Replay: true`) |
+| `GET` | `/internal/emails` | Scoped | Paginated email list (`status`, `priority`, `event_code`, `recipient`, `created_from`, `created_to`, `page`, `limit`) |
+| `GET` | `/internal/emails/:id` | Scoped | Full email detail including recipients, delivery attempts, status transitions, outbox & DLQ info |
+| `GET` | `/internal/emails/:id/attempts` | Scoped | Delivery attempts ordered by `attempt_no` |
+| `GET` | `/internal/emails/:id/transitions` | Scoped | Immutable status transition history |
+| `POST` | `/internal/emails/:id/cancel` | Scoped | Cancel email if `QUEUED` or `RETRY_WAIT` (`409` otherwise) |
+| `GET` | `/internal/email-delivery/summary` | Scoped | Scoped status counts (`queued`, `processing`, `retry_wait`, `accepted`, `failed_terminal`, `cancelled`, `delivery_unknown`, `open_dlq`) |
 
-List query allow-list (`/api/email/messages`): `page`, `limit` (≤100), `search`, `status`, `classification`, `priority`,
-`provider`, `template_id`, `recipient`, `date_from`, `date_to`, `include_archived`, `sort_by`, `sort_order`.
+### Example: Send Template Email (`POST /internal/emails`)
 
-## Webhooks
+```json
+{
+  "event_code": "order.confirmed",
+  "template_code": "order_confirmation",
+  "recipients": [
+    { "type": "to", "email": "alice@example.com", "name": "Alice" }
+  ],
+  "data": {
+    "customerName": "Alice",
+    "orderId": "ORD-9042"
+  },
+  "priority": "transactional"
+}
+```
 
-| Method | Path | Notes |
+Response (`202 Accepted`):
+
+```json
+{
+  "success": true,
+  "data": {
+    "email_id": "42",
+    "status": "QUEUED",
+    "replayed": false
+  }
+}
+```
+
+---
+
+## Dead Letter Queue & Outbox Admin
+
+| Method | Path | Description |
 |---|---|---|
-| POST | `/webhooks/email/:provider` | raw body, provider verifier (SES SNS signature, Resend Svix, SendGrid ECDSA); `:provider` must exist in catalog and `supports_webhook`; 202 on accepted, 401 on bad signature, 200 on duplicate |
+| `GET` | `/internal/dlq` | Paginated DLQ entries (`status`, `error_class`, `error_code`, `source_queue`, `created_from`, `created_to`) |
+| `GET` | `/internal/dlq/:id` | DLQ detail + associated email, recipients, attempts, transitions |
+| `POST` | `/internal/dlq/:id/redrive` | Requeue an `OPEN` `FAILED_TERMINAL` email (`RAW` or `TEMPLATE` with frozen snapshot) via new `PENDING` outbox row |
+| `GET` | `/internal/outbox` | List outbox rows (`status`, `queue_name`, pagination) |
+| `GET` | `/internal/outbox/:id` | Single outbox row detail |
+| `POST` | `/internal/outbox/:id/retry` | Reset `PUBLISH_FAILED` outbox row back to `PENDING` for re-publishing |
 
-## BFF → service mapping
+---
 
-| BFF (`/api/email/...`) | Service |
-|---|---|
-| everything above under `/api/email/*` | identical path |
-| `/api/email/delivery[/…]` | `/api/email/messages[/…]` (alias per report) |
-| `/api/email/send` | `/internal/emails` (BFF sets `X-Actor-Type: USER`) |
+## Simple Templates (`/internal/templates`)
 
-Frontend (per product prefix):
-`/<product>/settings/communications/email` → redirect to `templates`;
-`…/templates`, `…/templates/new`, `…/templates/:id`, `…/templates/:id/versions`, `…/providers`, `…/senders`,
-`…/delivery`, `…/dlq`, `…/bulk-jobs`, `…/bulk-jobs/:id`.
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/internal/templates` | Create `TENANT` or `ORGANIZATION` template with `subject_template`, `html_template` / `text_template`, `variable_schema`, `sample_data` |
+| `GET` | `/internal/templates` | List templates in scope (`scope_type`, `active`, `search`, `category`, `event_code`, `include_archived`) |
+| `GET` | `/internal/templates/:id` | Fetch single template |
+| `PATCH` | `/internal/templates/:id` | Update template fields (`name`, `subject_template`, `html_template`, `text_template`, `variable_schema`, `sample_data`, `active`) |
+| `DELETE` | `/internal/templates/:id` | Delete template (`409` if referenced by an active bulk job; `ON DELETE SET NULL` preserves historical emails) |
+| `POST` | `/internal/templates/:id/archive` | Soft-archive template (`archived_at`, `active = false`) |
+| `POST` | `/internal/templates/:id/preview` | Deterministically render subject, HTML (escaped), text, and warnings using supplied or sample data |
+| `POST` | `/internal/templates/:id/test-send` | Requires `Idempotency-Key`; queues a real `TEST` email subject to `EMAIL_TEST_SEND_DAILY_LIMIT` |
+
+### Example: Create Template (`POST /internal/templates`)
+
+```json
+{
+  "scope_type": "TENANT",
+  "template_code": "order_confirmation",
+  "name": "Order Confirmation",
+  "subject_template": "Order #{{orderId}} confirmed",
+  "html_template": "<h1>Hi {{customerName}}</h1><p>Order {{orderId}} is confirmed.</p>",
+  "text_template": "Hi {{customerName}}, Order {{orderId}} is confirmed.",
+  "variable_schema": {
+    "type": "object",
+    "required": ["customerName", "orderId"],
+    "properties": {
+      "customerName": { "type": "string" },
+      "orderId": { "type": "string" }
+    }
+  },
+  "sample_data": {
+    "customerName": "Alice",
+    "orderId": "ORD-1001"
+  }
+}
+```
+
+---
+
+## Bulk Email Jobs (`/internal/bulk-jobs`)
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/internal/bulk-jobs` | Create a `DRAFT` bulk job referencing a `template_code` (`display_name`, `template_code`, optional `chunk_size`) |
+| `GET` | `/internal/bulk-jobs` | List bulk jobs in scope |
+| `GET` | `/internal/bulk-jobs/:id` | Fetch bulk job status and recipient counters (`total`, `accepted`, `failed`, `cancelled`, `skipped`) |
+| `POST` | `/internal/bulk-jobs/:id/recipients` | Upload recipient batch (`recipients: [{ email, name?, data? }]`, max `EMAIL_BULK_MAX_RECIPIENTS_PER_REQUEST`) |
+| `POST` | `/internal/bulk-jobs/:id/finalize` | Partition recipients into `email_bulk_chunks` and transition job to `QUEUED` |
+| `POST` | `/internal/bulk-jobs/:id/cancel` | Cancel undispatched/pending recipients without touching already-accepted messages |
