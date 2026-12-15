@@ -43,9 +43,9 @@ test("enforces global Redis bucket across all calls and exposes retryAfterMs whe
             seenKey = key;
             if (tokens > 0) {
                 tokens -= 1;
-                return [1, "0"];
+                return [1, String(tokens)];
             }
-            return [0, "1000"];
+            return [0, "0"];
         },
     };
 

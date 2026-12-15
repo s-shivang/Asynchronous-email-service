@@ -54,7 +54,7 @@ test("template.service create & update store content directly on email_templates
 
     await assert.rejects(
         () => svc.update({ id: "5", scope: SCOPE, body: { html_template: null } }),
-        (err) => err.statusCode === 400
+        (err) => err.status === 400
     );
 });
 
@@ -69,7 +69,7 @@ test("template.service remove blocks deletion (409) when active bulk jobs refere
             bulkJobs: { countActiveByTemplateInScope: async () => 1 },
         },
     });
-    await assert.rejects(() => svcBusy.remove({ id: "5", scope: SCOPE }), (err) => err.statusCode === 409);
+    await assert.rejects(() => svcBusy.remove({ id: "5", scope: SCOPE }), (err) => err.status === 409);
     assert.equal(deleted, false);
 
     const svcFree = createTemplateService({

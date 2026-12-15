@@ -107,7 +107,7 @@ test("invalid bodies -> 400 with per-field details, DB untouched", async () => {
 });
 
 test("raw content is refused (422) when EMAIL_RAW_SEND_CALLERS excludes the caller, before the DB", async () => {
-    const restricted = buildApp({ envOverrides: { EMAIL_RAW_SEND_CALLERS: "" } });
+    const restricted = buildApp({ envOverrides: { EMAIL_RAW_SEND_CALLERS: "other-caller" } });
     const restrictedServer = await startServer(restricted.app);
     try {
         const raw = { recipients: [{ type: "to", email: "a@example.com" }], subject: "Hello", text: "hi" };
