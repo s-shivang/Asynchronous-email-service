@@ -9,7 +9,7 @@ const COLUMNS = `
     classification, priority, queue_name, content_mode, subject, rendered_html, rendered_text, template_data, reply_to,
     status, attempt_count, next_retry_at, idempotency_key, request_id,
     provider, provider_message_id, submission_started_at,
-    accepted_at, provider_submitted_at, provider_accepted_at, delivered_at, failed_at, cancelled_at,
+    accepted_at, provider_submitted_at, provider_accepted_at, failed_at, cancelled_at,
     last_error_code, last_error_message, archived_at, deleted_at, metadata, created_at, updated_at`;
 
 const CANCELLABLE_STATUSES = Object.freeze(["QUEUED", "RETRY_WAIT"]);
@@ -376,51 +376,6 @@ const countByStatusInScope = async (db, { tenantId, organizationId, createdFrom,
     return result.rows;
 };
 
-// ---------------------------------------------------------------------------
-// Phase 10: inbound delivery feedback (webhooks). A message is only eligible
-// to receive asynchronous delivery feedback once it has actually reached a
-// provider -- never while still QUEUED/PROCESSING/RETRY_WAIT (nothing to
-// give feedback ON yet) and never once CANCELLED/FAILED_TERMINAL (a
-// terminal-failure message was never accepted by a provider in the first
-// place, so a "delivered"/"bounced" claim about it would be nonsensical).
-const DELIVERY_FEEDBACK_ELIGIBLE_STATUSES = Object.freeze(["ACCEPTED", "DELIVERED", "PARTIALLY_DELIVERED", "BOUNCED", "COMPLAINED", "DELIVERY_UNKNOWN"]);
-
-/** Cross-tenant lookup for the webhook processor (spec §23-24): prefer the provider's own message id over ever matching by recipient email alone. */
-const findByProviderMessageIdInScope = async (db, { providerMessageId, tenantId, organizationId }) => {
-    const result = await db.query(
-        `SELECT ${COLUMNS} FROM email_messages WHERE provider_message_id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND deleted_at IS NULL`,
-        [providerMessageId, tenantId, organizationId]
-    );
-    return result.rows[0] || null;
-};
-
-/** Row lock for the webhook processor's read-evaluate-write cycle -- reuses the same FOR UPDATE shape as lockByIdInScope, kept as its own named export for call-site clarity. */
-const lockByProviderMessageIdInScope = async (db, { providerMessageId, tenantId, organizationId }) => {
-    const result = await db.query(
-        `SELECT ${COLUMNS} FROM email_messages WHERE provider_message_id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND deleted_at IS NULL FOR UPDATE`,
-        [providerMessageId, tenantId, organizationId]
-    );
-    return result.rows[0] || null;
-};
-
-/**
- * Applies a message-level status derived from its recipients' current
- * outcomes (webhooks/deliveryStateMachine.js#deriveMessageStatus). Guarded
- * on DELIVERY_FEEDBACK_ELIGIBLE_STATUSES so a message that somehow never
- * reached a provider can never be pushed straight to DELIVERED/BOUNCED by a
- * misrouted event.
- */
-const setDeliveryFeedbackStatusInScope = async (db, { id, tenantId, organizationId, status }) => {
-    const result = await db.query(
-        `UPDATE email_messages
-         SET status = $4::varchar, delivered_at = CASE WHEN $4::varchar = 'DELIVERED' THEN now() ELSE delivered_at END
-         WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2 AND organization_id IS NOT DISTINCT FROM $3 AND status = ANY($5::text[])
-         RETURNING ${COLUMNS}`,
-        [id, tenantId, organizationId, status, DELIVERY_FEEDBACK_ELIGIBLE_STATUSES]
-    );
-    return result.rows[0] || null;
-};
-
 // Phase 13 (spec §50): durable count backing EMAIL_TEST_SEND_DAILY_LIMIT --
 // counts every TEST-classification message created in the trailing window
 // for this (tenant, organization), regardless of its current status (a
@@ -441,10 +396,6 @@ module.exports = {
     insert,
     findByIdInScope,
     lockByIdInScope,
-    findByProviderMessageIdInScope,
-    lockByProviderMessageIdInScope,
-    setDeliveryFeedbackStatusInScope,
-    DELIVERY_FEEDBACK_ELIGIBLE_STATUSES,
     markCancelledInScope,
     CANCELLABLE_STATUSES,
     CLAIMABLE_STATUSES,

@@ -8,7 +8,7 @@ const path = require("path");
 const dotenv = require("dotenv");
 const { z } = require("zod");
 
-const PROCESS_ROLES = Object.freeze(["email-api", "email-outbox", "email-worker", "email-reconciliation", "email-webhook-processor", "email-bulk-worker"]);
+const PROCESS_ROLES = Object.freeze(["email-api", "email-outbox", "email-worker", "email-reconciliation", "email-bulk-worker"]);
 const LOG_LEVELS = Object.freeze(["debug", "info", "warn", "error"]);
 const NODE_ENVS = Object.freeze(["development", "test", "production"]);
 
@@ -215,21 +215,6 @@ const schema = z.object({
     // in-memory counter, which would reset on every restart/deploy and be
     // meaningless across multiple email-api replicas.
     EMAIL_TEST_SEND_DAILY_LIMIT: intVar(100, { min: 1, max: 100000 }),
-
-    // Phase 10: provider webhooks / delivery feedback / suppressions.
-    // Bounded raw-payload size (spec §10) -- rejected before ANY parsing/verification work.
-    EMAIL_WEBHOOK_MAX_PAYLOAD_BYTES: intVar(262144, { min: 1024, max: 5242880 }),
-    // email-webhook-processor role poll loop (pure PostgreSQL, no Redis -- spec §30-31).
-    EMAIL_WEBHOOK_PROCESSOR_POLL_INTERVAL_MS: intVar(2000, { min: 200, max: 60000 }),
-    EMAIL_WEBHOOK_PROCESSOR_BATCH_SIZE: intVar(50, { min: 1, max: 500 }),
-    // Bounded retry backoff for a transient processing failure (spec §33) --
-    // never an infinite loop: after EMAIL_WEBHOOK_MAX_PROCESSING_ATTEMPTS the
-    // event stays FAILED with no further automatic retry (manual reprocess only).
-    EMAIL_WEBHOOK_RETRY_BASE_MS: intVar(5000, { min: 100, max: 300000 }),
-    EMAIL_WEBHOOK_RETRY_MAX_MS: intVar(300000, { min: 1000, max: 3600000 }),
-    EMAIL_WEBHOOK_MAX_PROCESSING_ATTEMPTS: intVar(8, { min: 1, max: 50 }),
-    EMAIL_SUPPRESSION_LIST_DEFAULT_LIMIT: intVar(50, { min: 1, max: 500 }),
-    EMAIL_SUPPRESSION_LIST_MAX_LIMIT: intVar(200, { min: 1, max: 1000 }),
 
     // Phase 13 (general per-tenant rate limiting -- a security/abuse
     // throttle, NOT a commercial/billing quota). Layer A: admission-time

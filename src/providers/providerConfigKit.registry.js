@@ -8,11 +8,9 @@
 // place, this file, and adding a provider means adding one map entry here,
 // never touching the services that consume it.
 const smtpConfigKit = require("./smtp/smtp.configKit");
-const resendConfigKit = require("./resend/resend.configKit");
 
 const KITS = new Map([
     ["smtp", smtpConfigKit],
-    ["resend", resendConfigKit],
 ]);
 
 /** @returns {{ validate: Function, secretValueOf: Function, mergeForUpdate: Function }|null} */

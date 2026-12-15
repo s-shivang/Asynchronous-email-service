@@ -3,7 +3,6 @@ const ROLES = Object.freeze({
     "email-outbox": require("./outbox.role"),
     "email-worker": require("./worker.role"),
     "email-reconciliation": require("./reconciliation.role"),
-    "email-webhook-processor": require("./webhookProcessor.role"),
     "email-bulk-worker": require("./bulkWorker.role"),
 });
 

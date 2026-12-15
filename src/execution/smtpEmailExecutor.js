@@ -23,7 +23,7 @@ const { resolveConfigKit } = require("../providers/providerConfigKit.registry");
 const { ProviderError } = require("../providers/provider.errors");
 const { renderTemplate, TemplateRenderError } = require("../templates/templateRenderer");
 
-const PROVIDER_LABEL_BY_CODE = Object.freeze({ smtp: "SMTP", resend: "RESEND" });
+const PROVIDER_LABEL_BY_CODE = Object.freeze({ smtp: "SMTP" });
 const providerLabelFor = (providerCode) => PROVIDER_LABEL_BY_CODE[providerCode] || providerCode.toUpperCase();
 
 /**
