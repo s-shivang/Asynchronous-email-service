@@ -1,14 +1,10 @@
-// Test-send (spec §38-40): renders using the SAME renderer/lock model as a
-// real send, then goes through the REAL pipeline -- email_messages -> outbox
-// -> BullMQ -> worker -> SMTP -- never a direct controller-to-SMTP shortcut.
-// The only differences from a normal TEMPLATE accept() are: (1) the version
-// is whatever the caller names (draft or published, not just the resolved
-// published default -- an editor needs to test a draft before publishing),
-// and (2) classification is always TEST, never STANDARD.
+// Test-send: renders the template at acceptance time using the same renderer
+// as a real send, persists the rendered snapshot, and enqueues through the
+// standard email_messages -> email_outbox -> BullMQ -> worker -> SMTP pipeline.
 const { AppError } = require("../errors/AppError");
 const { PRIORITY_TO_QUEUE, JOB_NAMES, buildJobId } = require("../config/queues");
 const { parseEmailAddress } = require("../utils/emailAddress");
-const { validateVariableData } = require("../templates/templateVariables");
+const { renderTemplate, TemplateRenderError } = require("../templates/templateRenderer");
 const { hashCanonical } = require("../utils/canonicalJson");
 const { createRepositories } = require("../repositories");
 const { reserveIdempotencyKey } = require("./idempotencyReservation");
@@ -17,26 +13,28 @@ const OPERATION = "test_send";
 
 const createTemplateTestSendService = ({ env, logger, db, repositories = createRepositories() }) => {
     const send = async ({ id, scope, body, requestId }) => {
-        const template = await repositories.templates.findByIdInScopeAny(db, { id, tenantId: scope.tenantId, organizationId: scope.organizationId });
+        const template = await repositories.templates.findByIdInScope(db, { id, tenantId: scope.tenantId, organizationId: scope.organizationId });
         if (!template) throw AppError.notFound("Template not found");
-
-        const versionId = body.version_id || template.current_draft_version_id || template.published_version_id;
-        if (!versionId) throw AppError.unprocessable("Template has no draft or published version to test-send");
-        const version = await repositories.templateVersions.findByIdInScope(db, { id: versionId, templateId: id });
-        if (!version) throw AppError.notFound("Template version not found");
-        if (!version.subject_template && !version.designer_schema?.blocks?.length) {
-            throw AppError.unprocessable("Template version has no content to send");
+        if (!template.subject_template || (!template.html_template && !template.text_template)) {
+            throw AppError.unprocessable("Template has no content to send");
         }
 
-        const data = body.sample_data ?? version.sample_data ?? {};
-        const variableCheck = validateVariableData(version.variable_schema, data, { mode: "strict" });
-        if (!variableCheck.ok) throw AppError.unprocessable("template variable validation failed", variableCheck.errors);
+        const data = body.sample_data ?? template.sample_data ?? {};
+        let rendered;
+        try {
+            rendered = renderTemplate({
+                template,
+                data,
+                mode: "send",
+                maxHtmlBytes: env.EMAIL_RENDER_MAX_HTML_BYTES,
+            });
+        } catch (error) {
+            if (error instanceof TemplateRenderError) {
+                throw AppError.unprocessable(error.message, error.errors);
+            }
+            throw error;
+        }
 
-        // Phase 13 (spec §50): a durable, per-(tenant, organization) abuse
-        // throttle -- checked before the idempotency reservation so a
-        // throttled request never reserves a key or touches email_outbox.
-        // Deliberately a trailing 24h window (not calendar-day), so it can't
-        // be trivially reset by waiting for local midnight.
         const windowStart = new Date(Date.now() - 24 * 3600 * 1000);
         const testSendsInWindow = await repositories.emails.countTestSendsSinceInScope(db, { tenantId: scope.tenantId, organizationId: scope.organizationId, since: windowStart });
         if (testSendsInWindow >= env.EMAIL_TEST_SEND_DAILY_LIMIT) {
@@ -47,7 +45,7 @@ const createTemplateTestSendService = ({ env, logger, db, repositories = createR
         if (!parsedRecipient.ok) throw AppError.validation(`recipient.email ${parsedRecipient.reason}`, [{ path: "recipient.email", message: parsedRecipient.reason }]);
         const recipients = [{ type: "TO", email: parsedRecipient.address, normalized: parsedRecipient.normalized, name: body.recipient.name || null }];
 
-        const requestHash = hashCanonical({ operation: OPERATION, templateId: id, versionId, data, recipient: recipients[0].normalized });
+        const requestHash = hashCanonical({ operation: OPERATION, templateId: id, data, recipient: recipients[0].normalized });
         const expiresAt = new Date(Date.now() + env.EMAIL_IDEMPOTENCY_TTL_DAYS * 24 * 3600 * 1000);
         const priority = "transactional";
 
@@ -67,20 +65,19 @@ const createTemplateTestSendService = ({ env, logger, db, repositories = createR
                 eventCode: template.event_code,
                 templateCode: template.template_code,
                 templateId: template.id,
-                templateVersionId: version.id,
                 classification: "TEST",
                 priority,
                 queueName: PRIORITY_TO_QUEUE[priority],
                 contentMode: "TEMPLATE",
-                subject: null,
-                renderedHtml: null,
-                renderedText: null,
+                subject: rendered.subject,
+                renderedHtml: rendered.html,
+                renderedText: rendered.text,
                 templateData: data,
                 replyTo: null,
                 status: "QUEUED",
                 idempotencyKey: scope.idempotencyKey,
                 requestId,
-                metadata: { auth_type: scope.authType, test_send: true, template_version_id: version.id },
+                metadata: { auth_type: scope.authType, test_send: true },
             });
 
             await repositories.recipients.insertMany(client, { emailId: message.id, tenantId: scope.tenantId, organizationId: scope.organizationId, recipients });
@@ -99,11 +96,11 @@ const createTemplateTestSendService = ({ env, logger, db, repositories = createR
             return { emailId: message.id, status: message.status, replayed: false };
         });
 
-        logger.info(outcome.replayed ? "template.test_send.replayed" : "template.test_send.committed", { requestId, emailId: outcome.emailId, templateId: id, versionId: version.id, tenantId: scope.tenantId, organizationId: scope.organizationId });
+        logger.info(outcome.replayed ? "template.test_send.replayed" : "template.test_send.committed", { requestId, emailId: outcome.emailId, templateId: id, tenantId: scope.tenantId, organizationId: scope.organizationId });
         return outcome;
     };
 
     return { send };
 };
 
-module.exports = { createTemplateTestSendService, OPERATION };
+module.exports = { createTemplateTestSendService };

@@ -15,7 +15,6 @@ const { createInternalDlqRoutes } = require("./routes/internalDlq.routes");
 const { createInternalOutboxRoutes } = require("./routes/internalOutbox.routes");
 const { createInternalBulkRoutes } = require("./routes/internalBulk.routes");
 const { createInternalTemplateRoutes } = require("./routes/internalTemplate.routes");
-const { createInternalLayoutRoutes } = require("./routes/internalLayout.routes");
 const { createEmailServices } = require("./services");
 
 /**
@@ -73,7 +72,6 @@ const createApp = ({ env, logger, readiness, db, services, redisClient }) => {
         // Service's job (it only ever references a template_code, never
         // manages template content -- Phase 11 spec §12).
         app.use("/internal/templates", requireCaller("bff"), createInternalTemplateRoutes({ env, services: emailServices }));
-        app.use("/internal/layouts", requireCaller("bff"), createInternalLayoutRoutes({ services: emailServices }));
         // Workstream 5: dedicated bulk-email domain -- an admin/UI ("Email ->
         // Bulk Sends") surface, bff-only, same reasoning as every other
         // admin mount above. Bulk is NEVER reachable through

@@ -1,23 +1,16 @@
-// Real EmailExecutor implementation (satisfies emailExecutor.interface.js),
-// replacing Phase 3's "no provider" feature-disabled path. Resolves the
-// provider + sender for THIS message's tenant/organization, decrypts
-// credentials, invokes the resolved provider adapter (SMTP, or -- as of
-// Workstream 4 -- Resend, or any future provider registered in
-// provider.registry.js), and returns a classified outcome -- it never
-// performs a PostgreSQL state transition itself; the worker/
-// deliveryAttempt.service.js own that (see docs/phase-4-smtp-provider.md
-// "Execution boundary"). Despite the filename (kept for history/git-blame
-// continuity from Phase 4, when SMTP was the only provider), nothing in
-// this file is SMTP-specific: provider resolution and config
-// validation/decryption both dispatch through provider_code-keyed
-// registries (provider.registry.js, providerConfigKit.registry.js), never a
-// hardcoded provider check.
+// Executes a single email delivery attempt via the centralized Nodemailer SMTP
+// adapter and returns a classified outcome (never mutates DB status directly;
+// deliveryAttempt.service.js owns state transitions).
+//
+// Both RAW and TEMPLATE emails already store their rendered subject, HTML, and
+// text snapshot on email_messages at acceptance time, so worker execution and
+// DLQ redrives always send the exact accepted content even if the template is
+// later edited or deleted.
 const { createRepositories } = require("../repositories");
 const { classify } = require("../retry/retryClassifier");
 const { createSmtpAdapter } = require("../providers/smtp/smtp.adapter");
 const { createSmtpRateLimitService } = require("../services/smtpRateLimit.service");
 const { ProviderError } = require("../providers/provider.errors");
-const { renderTemplate, TemplateRenderError } = require("../templates/templateRenderer");
 
 const PROVIDER_LABEL = "SMTP";
 
@@ -41,63 +34,26 @@ const createSmtpEmailExecutor = ({
     const execute = async ({ email, recipients, attempt }) => {
         const { tenantId, organizationId } = attempt;
 
-        // Phase 7: render TEMPLATE-mode emails from the EXACT version locked
-        // at acceptance time (spec §41/§42/§44) -- never re-resolve
-        // template_code here. The rendered snapshot is persisted before the
-        // provider call so a historical email can always be reconstructed
-        // without depending on the (mutable) live template state (spec §12).
-        let renderedSubject = email.subject;
-        let renderedHtml = email.rendered_html;
-        let renderedText = email.rendered_text;
-
-        if (email.content_mode === "TEMPLATE") {
-            if (!email.template_version_id) {
-                return { outcome: "PERMANENT_FAILURE", error: { type: "INVALID_TEMPLATE", message: "TEMPLATE email has no locked template_version_id" } };
-            }
-            const version = await repositories.templateVersions.findById(db, { id: email.template_version_id });
-            if (!version) {
-                return { outcome: "PERMANENT_FAILURE", error: { type: "INVALID_TEMPLATE", message: "the locked template version no longer exists" } };
-            }
-            const layout = version.layout_id ? await repositories.layouts.findByIdInScope(db, { id: version.layout_id, tenantId, organizationId, includePlatform: true }) : null;
-            let rendered;
-            try {
-                rendered = renderTemplate({
-                    version: { subject_template: version.subject_template || "", designer_schema: version.designer_schema, variable_schema: version.variable_schema },
-                    layout: layout ? { designer_schema: layout.designer_schema } : null,
-                    data: email.template_data || {},
-                    mode: "send",
-                    maxHtmlBytes: env.EMAIL_RENDER_MAX_HTML_BYTES,
-                });
-            } catch (error) {
-                if (error instanceof TemplateRenderError) {
-                    return { outcome: "PERMANENT_FAILURE", error: { type: "INVALID_TEMPLATE_DATA", message: error.message } };
-                }
-                throw error;
-            }
-            renderedSubject = rendered.subject;
-            renderedHtml = rendered.html;
-            renderedText = rendered.text;
-
-            const persisted = await repositories.emails.setRenderedContentInScope(db, { id: email.id, tenantId, organizationId, subject: renderedSubject, renderedHtml, renderedText });
-            if (!persisted) {
-                // Lost the PROCESSING episode (e.g. reconciliation raced this
-                // attempt) between claim and render -- never send unpersisted content.
-                return { outcome: "AMBIGUOUS", error: { message: "could not persist the rendered template snapshot before the provider call" } };
-            }
-        } else if (email.content_mode !== "RAW") {
+        if (email.content_mode !== "TEMPLATE" && email.content_mode !== "RAW") {
             return { outcome: "PERMANENT_FAILURE", error: { type: "INVALID_TEMPLATE", message: `unrecognized content_mode "${email.content_mode}"` } };
         }
 
-        // Revalidate raw-send authorization at execution time, not just at
-        // acceptance time (spec §25): EMAIL_RAW_SEND_CALLERS may have
-        // changed between when this email was queued and now. TEMPLATE-mode
-        // emails are not subject to this gate -- it exists specifically to
-        // restrict who may send unvalidated subject/HTML, which a rendered
-        // template is not (Phase 7).
+        // Revalidate raw-send authorization at execution time in case
+        // EMAIL_RAW_SEND_CALLERS changed after acceptance.
         if (email.content_mode === "RAW" && !rawSendCallers.has(email.caller)) {
             return {
                 outcome: "PERMANENT_FAILURE",
                 error: { type: "UNAUTHORIZED_RAW_SEND", message: `caller "${email.caller}" is no longer authorized for RAW sends` },
+            };
+        }
+
+        const renderedSubject = email.subject;
+        const renderedHtml = email.rendered_html;
+        const renderedText = email.rendered_text;
+        if (!renderedSubject || (renderedHtml == null && renderedText == null)) {
+            return {
+                outcome: "PERMANENT_FAILURE",
+                error: { type: "INVALID_TEMPLATE", message: "email has no rendered subject/body content to send" },
             };
         }
 

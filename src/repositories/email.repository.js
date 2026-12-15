@@ -5,7 +5,7 @@
 
 const COLUMNS = `
     id, tenant_id, organization_id, user_id, actor_type, software_id, caller,
-    event_code, template_code, template_id, template_version_id,
+    event_code, template_code, template_id,
     classification, priority, queue_name, content_mode, subject, rendered_html, rendered_text, template_data, reply_to,
     status, attempt_count, next_retry_at, idempotency_key, request_id,
     provider, provider_message_id, submission_started_at,
@@ -18,16 +18,16 @@ const insert = async (db, message) => {
     const result = await db.query(
         `INSERT INTO email_messages (
             tenant_id, organization_id, user_id, actor_type, software_id, caller,
-            event_code, template_code, template_id, template_version_id,
+            event_code, template_code, template_id,
             classification, priority, queue_name, content_mode,
             subject, rendered_html, rendered_text, template_data, reply_to,
             status, idempotency_key, request_id, metadata
         ) VALUES (
             $1, $2, $3, $4, $5, $6,
-            $7, $8, $9, $10,
-            $11, $12, $13, $14,
-            $15, $16, $17, $18::jsonb, $19,
-            $20, $21, $22, $23::jsonb
+            $7, $8, $9,
+            $10, $11, $12, $13,
+            $14, $15, $16, $17::jsonb, $18,
+            $19, $20, $21, $22::jsonb
         ) RETURNING ${COLUMNS}`,
         [
             message.tenantId,
@@ -39,7 +39,6 @@ const insert = async (db, message) => {
             message.eventCode,
             message.templateCode,
             message.templateId ?? null,
-            message.templateVersionId ?? null,
             message.classification,
             message.priority,
             message.queueName,
@@ -177,17 +176,6 @@ const markDeliveryUnknownInScope = async (db, { id, tenantId, organizationId, er
          WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'PROCESSING'
          RETURNING ${COLUMNS}`,
         [id, tenantId, organizationId, errorMessage ?? null]
-    );
-    return result.rows[0] || null;
-};
-
-const setRenderedContentInScope = async (db, { id, tenantId, organizationId, subject, renderedHtml, renderedText }) => {
-    const result = await db.query(
-        `UPDATE email_messages
-         SET subject = $4, rendered_html = $5, rendered_text = $6
-         WHERE id = $1 AND tenant_id = $2 AND organization_id = $3 AND status = 'PROCESSING'
-         RETURNING ${COLUMNS}`,
-        [id, tenantId, organizationId, subject, renderedHtml, renderedText]
     );
     return result.rows[0] || null;
 };
@@ -366,7 +354,6 @@ module.exports = {
     markFailedTerminalInScope,
     markDeliveryUnknownInScope,
     markSubmissionStartedInScope,
-    setRenderedContentInScope,
     findStaleProcessing,
     findProviderDisabledBacklog,
     listInScope,

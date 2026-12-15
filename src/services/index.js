@@ -4,7 +4,6 @@ const { createEmailQueryService } = require("./emailQuery.service");
 const { createEmailCancellationService } = require("./emailCancellation.service");
 const { createDlqAdminService } = require("./dlqAdmin.service");
 const { createTemplateService } = require("./template.service");
-const { createLayoutService } = require("./layout.service");
 const { createTemplateTestSendService } = require("./templateTestSend.service");
 const { createOutboxAdminService } = require("./outboxAdmin.service");
 const { createTenantRateLimitService } = require("./tenantRateLimit.service");
@@ -25,7 +24,6 @@ const createEmailServices = ({ env, logger, db, repositories = createRepositorie
         cancellation: createEmailCancellationService({ logger, db, repositories }),
         dlqAdmin: createDlqAdminService({ env, logger, db, repositories }),
         template: createTemplateService({ env, logger, db, repositories }),
-        layout: createLayoutService({ logger, db, repositories }),
         templateTestSend: createTemplateTestSendService({ env, logger, db, repositories }),
         outboxAdmin: createOutboxAdminService({ env, logger, db, repositories }),
         bulkJob: createBulkJobService({ env, logger, db, repositories }),

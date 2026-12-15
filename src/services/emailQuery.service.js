@@ -83,7 +83,7 @@ const presentEmail = (row) => ({
     caller: row.caller,
     eventCode: row.event_code,
     templateCode: row.template_code,
-    templateVersionId: row.template_version_id,
+    templateId: row.template_id,
     classification: row.classification,
     priority: row.priority,
     queueName: row.queue_name,

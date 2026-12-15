@@ -59,10 +59,6 @@ const createBulkJobService = ({ env, logger, db, repositories = createRepositori
             throw error;
         }
 
-        if (body.sender_identity_id || body.provider_config_id) {
-            throw AppError.validation("sender_identity_id and provider_config_id are not supported", []);
-        }
-
         const row = await repositories.bulkJobs.insert(db, {
             tenantId: scope.tenantId,
             organizationId: scope.organizationId,
@@ -72,7 +68,6 @@ const createBulkJobService = ({ env, logger, db, repositories = createRepositori
             displayName: body.display_name,
             templateCode: body.template_code,
             templateId: resolved.template.id,
-            templateVersionId: resolved.version.id,
             status: "DRAFT",
             chunkSize: env.EMAIL_BULK_CHUNK_SIZE,
         });

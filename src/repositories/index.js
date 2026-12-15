@@ -6,8 +6,6 @@ const statusTransitions = require("./statusTransition.repository");
 const deliveryAttempts = require("./deliveryAttempt.repository");
 const dlq = require("./dlq.repository");
 const templates = require("./template.repository");
-const templateVersions = require("./templateVersion.repository");
-const layouts = require("./layout.repository");
 const bulkJobs = require("./bulkJob.repository");
 const bulkRecipients = require("./bulkRecipient.repository");
 const bulkChunks = require("./bulkChunk.repository");
@@ -23,8 +21,6 @@ const createRepositories = (overrides = {}) => ({
     deliveryAttempts,
     dlq,
     templates,
-    templateVersions,
-    layouts,
     bulkJobs,
     bulkRecipients,
     bulkChunks,
