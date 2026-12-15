@@ -309,5 +309,6 @@ test("delivery summary: scoped counts, every known status present, open_dlq incl
     assert.ok(res.json.data.failed_terminal >= 1);
     assert.ok(res.json.data.open_dlq >= 1);
     assert.equal(typeof res.json.data.queued, "number");
-    assert.equal(typeof res.json.data.delivered, "number");
+    assert.equal(typeof res.json.data.accepted, "number");
+    assert.equal(res.json.data.delivered, undefined);
 });

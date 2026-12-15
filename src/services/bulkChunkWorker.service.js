@@ -119,7 +119,6 @@ const createBulkChunkWorkerService = ({ env, logger, db, repositories = createRe
         let failed = 0;
         let cancelled = 0;
 
-        // eslint-disable-next-line no-constant-condition
         while (true) {
             // Re-checked EVERY page, not just once at the top: a cancellation
             // landing mid-chunk must stop future recipients in THIS chunk
@@ -128,7 +127,7 @@ const createBulkChunkWorkerService = ({ env, logger, db, repositories = createRe
             const currentJob = await repositories.bulkJobs.findByIdUnscoped(db, { id: bulkJob.id });
             if (currentJob && currentJob.status === "CANCELLED") {
                 const cancelledRows = await repositories.bulkRecipients.cancelPendingByChunk(db, { chunkId, tenantId: bulkJob.tenant_id, organizationId: bulkJob.organization_id });
-                for (const row of cancelledRows) {
+                for (let i = 0; i < cancelledRows.length; i += 1) {
                     await repositories.bulkJobs.applyRecipientOutcomeInScope(db, { id: bulkJob.id, tenantId: bulkJob.tenant_id, organizationId: bulkJob.organization_id, outcome: "CANCELLED" });
                     cancelled += 1;
                 }
