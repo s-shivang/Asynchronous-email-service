@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { loadEnv, loadDatabaseEnv, EnvValidationError, PROCESS_ROLES } = require("../../src/config/env");
-const { testEnvSource, VALID_TOKEN, NOTIFICATION_TOKEN } = require("../support/env");
+const { testEnvSource, VALID_TOKEN } = require("../support/env");
 
 const load = (overrides) => loadEnv({ source: testEnvSource(overrides), loadDotenv: false });
 
@@ -13,7 +13,10 @@ test("valid configuration loads with defaults applied", () => {
     assert.equal(env.EMAIL_RETRY_MAX_ATTEMPTS, 6);
     assert.equal(env.EMAIL_BULK_CHUNK_SIZE, 250);
     assert.equal(env.INTERNAL_SERVICE_TOKEN, VALID_TOKEN);
-    assert.equal(env.INTERNAL_SERVICE_TOKEN_NOTIFICATION, undefined);
+    assert.equal(env.SMTP_HOST, "127.0.0.1");
+    assert.equal(env.SMTP_PORT, 1025);
+    assert.equal(env.SMTP_FROM_EMAIL, "noreply@example.com");
+    assert.equal(env.EMAIL_SMTP_RATE_LIMIT_ENABLED, true);
     assert.ok(Object.isFrozen(env));
 });
 
@@ -21,7 +24,7 @@ test("missing required variables fail validation and name the variable, never th
     const source = testEnvSource();
     delete source.DATABASE_URL;
     delete source.INTERNAL_SERVICE_TOKEN;
-    source.SECRET_ENCRYPTION_KEY = "not-a-hex-key";
+    source.SMTP_FROM_EMAIL = "not-an-email";
     assert.throws(
         () => loadEnv({ source, loadDotenv: false }),
         (error) => {
@@ -29,17 +32,19 @@ test("missing required variables fail validation and name the variable, never th
             const vars = error.issues.map((i) => i.variable);
             assert.ok(vars.includes("DATABASE_URL"));
             assert.ok(vars.includes("INTERNAL_SERVICE_TOKEN"));
-            assert.ok(vars.includes("SECRET_ENCRYPTION_KEY"));
-            assert.ok(!error.message.includes("not-a-hex-key"));
+            assert.ok(vars.includes("SMTP_FROM_EMAIL"));
+            assert.ok(!error.message.includes("not-an-email"));
             return true;
         }
     );
 });
 
-test("optional notification token may be absent or blank, and is accepted when present", () => {
-    assert.equal(load({ INTERNAL_SERVICE_TOKEN_NOTIFICATION: "" }).INTERNAL_SERVICE_TOKEN_NOTIFICATION, undefined);
-    assert.equal(load({ INTERNAL_SERVICE_TOKEN_NOTIFICATION: NOTIFICATION_TOKEN }).INTERNAL_SERVICE_TOKEN_NOTIFICATION, NOTIFICATION_TOKEN);
-    assert.throws(() => load({ INTERNAL_SERVICE_TOKEN_NOTIFICATION: "short" }), EnvValidationError);
+test("SMTP_USERNAME and SMTP_PASSWORD must be paired when set", () => {
+    assert.throws(() => load({ SMTP_USERNAME: "user" }), EnvValidationError);
+    assert.throws(() => load({ SMTP_PASSWORD: "secret" }), EnvValidationError);
+    const valid = load({ SMTP_USERNAME: "user", SMTP_PASSWORD: "secret" });
+    assert.equal(valid.SMTP_USERNAME, "user");
+    assert.equal(valid.SMTP_PASSWORD, "secret");
 });
 
 test("invalid port is rejected", () => {

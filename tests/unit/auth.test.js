@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { buildTestApp, startServer } = require("../support/app");
-const { VALID_TOKEN, NOTIFICATION_TOKEN } = require("../support/env");
+const { VALID_TOKEN } = require("../support/env");
 const { constantTimeCompare } = require("../../src/utils/constantTimeCompare");
 
 const SCOPE = { "X-Tenant-Id": "1001", "X-Organization-Id": "2001" };
@@ -9,7 +9,7 @@ const SCOPE = { "X-Tenant-Id": "1001", "X-Organization-Id": "2001" };
 let ctx;
 let server;
 test.before(async () => {
-    ctx = buildTestApp({ envOverrides: { INTERNAL_SERVICE_TOKEN_NOTIFICATION: NOTIFICATION_TOKEN } });
+    ctx = buildTestApp();
     server = await startServer(ctx.app);
 });
 test.after(async () => server.close());
@@ -56,12 +56,6 @@ test("correct BFF token accepted and caller recorded; auth runs before scope", a
     assert.equal((await noScope.json()).error.code, "INVALID_INTERNAL_CONTEXT");
 });
 
-test("notification-service token is a distinct caller identity", async () => {
-    const res = await get("/internal/context", { Authorization: `bearer ${NOTIFICATION_TOKEN}`, ...SCOPE });
-    assert.equal(res.status, 200);
-    assert.equal((await res.json()).data.caller, "notification-service");
-});
-
 test("token is never leaked in responses or logs", async () => {
     const res = await get("/internal/context", { Authorization: `Bearer ${VALID_TOKEN}`, ...SCOPE });
     const text = await res.text();
@@ -69,7 +63,6 @@ test("token is never leaked in responses or logs", async () => {
     await get("/internal/context", { Authorization: `Bearer ${VALID_TOKEN}x`, ...SCOPE });
     const logs = ctx.sink.text();
     assert.ok(!logs.includes(VALID_TOKEN));
-    assert.ok(!logs.includes(NOTIFICATION_TOKEN));
 });
 
 test("token is not accepted from query string or body", async () => {

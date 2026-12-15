@@ -14,14 +14,13 @@ const env = loadEnv({ source: testEnvSource(), loadDotenv: false });
 const logger = createLogger({ sink: createMemorySink() });
 
 test("queue contracts are frozen to the approved names", () => {
-    assert.deepEqual(ALL_QUEUE_NAMES, ["email-critical", "email-transactional", "email-bulk", "email-dlq"]);
+    assert.deepEqual(ALL_QUEUE_NAMES, ["email-critical", "email-transactional", "email-bulk"]);
     assert.equal(PRIORITY_TO_QUEUE.critical, QUEUE_NAMES.CRITICAL);
     assert.equal(PRIORITY_TO_QUEUE.transactional, QUEUE_NAMES.TRANSACTIONAL);
     assert.equal(PRIORITY_TO_QUEUE.bulk, QUEUE_NAMES.BULK);
     assert.equal(buildJobId.email(42n), "email-42");
     assert.equal(buildJobId.email("9223372036854775807"), "email-9223372036854775807");
     assert.equal(buildJobId.bulkChunk(7), "bulk-chunk-7");
-    assert.equal(buildJobId.dlq(3), "dlq-3");
     assert.equal(DEFAULT_JOB_OPTIONS.attempts, 1);
 });
 
@@ -70,13 +69,13 @@ class FakeQueue extends EventEmitter {
 FakeQueue.instances = [];
 FakeQueue.failReady = false;
 
-test("queue registry creates the four queues lazily, pings, closes once, and exposes no enqueue helper", async () => {
+test("queue registry creates the three queues lazily, pings, closes once, and exposes no enqueue helper", async () => {
     FakeQueue.instances = [];
     const connection = { client: { fake: true }, status: "ready" };
     const registry = createQueueRegistry({ env, logger, connection, QueueImpl: FakeQueue });
     assert.equal(registry.size(), 0);
     await registry.init();
-    assert.equal(registry.size(), 4);
+    assert.equal(registry.size(), 3);
     assert.deepEqual(FakeQueue.instances.map((q) => q.name), ALL_QUEUE_NAMES);
     assert.equal(FakeQueue.instances[0].options.prefix, "triostack:email:test");
     assert.equal(registry.get("email-critical"), FakeQueue.instances[0]);

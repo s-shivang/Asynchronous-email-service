@@ -83,17 +83,16 @@ test("getAttemptsInScope 404s for a nonexistent/wrong-tenant email before queryi
     assert.equal(attemptsQueried, false);
 });
 
-test("getAttemptsInScope exposes provider/providerConfigId/errorClass, never a raw provider response body", async () => {
+test("getAttemptsInScope exposes provider/errorClass, never a raw provider response body", async () => {
     const service = build({
         deliveryAttempts: {
             listByEmailInScope: async () => [
-                { id: "1", attempt_no: 1, provider: "SMTP", provider_config_id: "5", result: "SUCCESS", error_class: null, error_code: null, retryable: false, provider_response_reference: '{"responseCode":"250"}' },
+                { id: "1", attempt_no: 1, provider: "SMTP", result: "SUCCESS", error_class: null, error_code: null, retryable: false, provider_response_reference: '{"responseCode":"250"}' },
             ],
         },
     });
     const attempts = await service.getAttemptsInScope({ id: "10", ...SCOPE });
     assert.equal(attempts[0].provider, "SMTP");
-    assert.equal(attempts[0].providerConfigId, "5");
     assert.equal(attempts[0].providerResponseReference, '{"responseCode":"250"}');
 });
 
@@ -130,8 +129,12 @@ test("getSummaryInScope defaults every known status to 0 and merges real counts 
     assert.equal(summary.open_dlq, 1);
 });
 
-test("getSummaryInScope never claims a delivered count that was never actually set (defaults to 0, not fabricated)", async () => {
+test("getSummaryInScope exposes only supported statuses and never includes delivered/bounced/complained/suppressed", async () => {
     const service = build();
     const summary = await service.getSummaryInScope({ ...SCOPE });
-    assert.equal(summary.delivered, 0);
+    assert.equal(summary.delivered, undefined);
+    assert.equal(summary.bounced, undefined);
+    assert.equal(summary.complained, undefined);
+    assert.equal(summary.suppressed, undefined);
+    assert.equal(summary.accepted, 0);
 });

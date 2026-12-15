@@ -250,11 +250,10 @@ test("rollback: DLQ insert failing during a permanent-failure transaction preven
 // acceptance, and the PERMANENT/POLICY error_class distinction.
 // ---------------------------------------------------------------------------
 
-test("success() threads provider/providerConfigId into both the attempt row and email_messages.provider", async () => {
+test("success() threads provider into both the attempt row and email_messages.provider", async () => {
     const { service, calls } = build();
-    await service.success({ attemptId: "att-1", attemptNo: 1, email: EMAIL, requestId: "req-1", workerId: "w1", providerMessageId: "pm-1", provider: "SMTP", providerConfigId: "55" });
+    await service.success({ attemptId: "att-1", attemptNo: 1, email: EMAIL, requestId: "req-1", workerId: "w1", providerMessageId: "pm-1", provider: "SMTP" });
     assert.equal(calls.deliveryAttempts[0].provider, "SMTP");
-    assert.equal(calls.deliveryAttempts[0].providerConfigId, "55");
     assert.equal(calls.emails[0].provider, "SMTP");
 });
 
