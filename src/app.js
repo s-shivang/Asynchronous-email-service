@@ -21,9 +21,6 @@ const { createInternalAttachmentRoutes } = require("./routes/internalAttachment.
 const { createInternalBulkRoutes } = require("./routes/internalBulk.routes");
 const { createInternalTemplateRoutes } = require("./routes/internalTemplate.routes");
 const { createInternalLayoutRoutes } = require("./routes/internalLayout.routes");
-const { createInternalWebhookEventRoutes } = require("./routes/internalWebhookEvent.routes");
-const { createInternalSuppressionRoutes } = require("./routes/internalSuppression.routes");
-const { createWebhookIngestionRoutes } = require("./routes/webhookIngestion.routes");
 const { createEmailServices } = require("./services");
 
 /**
@@ -53,17 +50,6 @@ const createApp = ({ env, logger, readiness, db, services, redisClient }) => {
     app.use(requestContext({ logger }));
 
     app.use(createHealthRoutes({ env, readiness }));
-
-    // Phase 10 (spec §5/§42): public webhook ingress. Mounted BEFORE the
-    // global express.json() below and entirely outside the /internal chain
-    // -- no internalAuth, no trustedScope, no browser session. Auth here is
-    // provider-signature verification inside webhookIngestion.service.js;
-    // the route owns its own express.raw() body parser (see
-    // webhookIngestion.routes.js) so the exact bytes the provider sent are
-    // never re-serialized before that verification runs.
-    if (emailServices) {
-        app.use("/webhooks", createWebhookIngestionRoutes({ env, webhookIngestionService: emailServices.webhookIngestion }));
-    }
 
     // Phase 15 (Workstream 2, Platform/System Email): mounted BEFORE the
     // generic tenant-scoped /internal chain below, with its OWN complete
@@ -136,16 +122,6 @@ const createApp = ({ env, logger, readiness, db, services, redisClient }) => {
         // manages template content -- Phase 11 spec §12).
         app.use("/internal/templates", requireCaller("bff"), createInternalTemplateRoutes({ env, services: emailServices }));
         app.use("/internal/layouts", requireCaller("bff"), createInternalLayoutRoutes({ services: emailServices }));
-        // Phase 10: webhook event visibility/reprocess and suppression
-        // administration. Same auth/scope chain as every other /internal/*
-        // mount -- these are ordinary tenant-scoped admin APIs, distinct
-        // from the public /webhooks ingress mounted above. Phase 13:
-        // bff-only -- suppression/webhook-event ADMINISTRATION is an
-        // operator/UI action; Notification Service only ever benefits from
-        // suppression enforcement happening automatically inside
-        // POST /internal/emails, never from managing suppressions directly.
-        app.use("/internal/webhook-events", requireCaller("bff"), createInternalWebhookEventRoutes({ env, services: emailServices }));
-        app.use("/internal/suppressions", requireCaller("bff"), createInternalSuppressionRoutes({ env, services: emailServices }));
         // Workstream 5: dedicated bulk-email domain -- an admin/UI ("Email ->
         // Bulk Sends") surface, bff-only, same reasoning as every other
         // admin mount above. Bulk is NEVER reachable through

@@ -71,7 +71,7 @@ const createBulkChunkWorkerService = ({ env, logger, db, repositories = createRe
             return "ACCEPTED";
         } catch (error) {
             if (error && error.name === "AppError") {
-                const status = error.code === "SUPPRESSED" ? "SUPPRESSED" : "FAILED";
+                const status = "FAILED";
                 await repositories.bulkRecipients.applyOutcomeInScope(db, {
                     id: recipient.id,
                     tenantId: job.tenant_id,

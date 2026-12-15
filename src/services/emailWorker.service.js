@@ -11,8 +11,7 @@ const SKIP_LABELS = Object.freeze({
     PROCESSING: "in_progress",
     DELIVERY_UNKNOWN: "ambiguous_already",
 });
-// Every other status the claim predicate excludes (ACCEPTED, DELIVERED,
-// PARTIALLY_DELIVERED, BOUNCED, COMPLAINED, SUPPRESSED) is "already final".
+// Every other status the claim predicate excludes (ACCEPTED) is "already final".
 const NAMED_SKIP_EVENTS = Object.freeze({ cancelled: "worker.skipped_cancelled", terminal: "worker.skipped_terminal" });
 
 /**
@@ -113,23 +112,16 @@ const createEmailWorkerService = ({
         log.info("worker.started", { attemptNo, attemptId: attempt.id });
         log.debug("attempt.started", { attemptNo, attemptId: attempt.id });
 
-        const allRecipients = await repositories.recipients.listByEmailInScope(db, { emailId, tenantId, organizationId });
-        // Phase 10 (spec §20): a SUPPRESSED recipient (set at acceptance
-        // time by emailAcceptance.service.js, or by a webhook-driven
-        // suppression created after acceptance) must never reach the
-        // provider -- filtered here as defense-in-depth on top of the
-        // acceptance-time check, since this is the one place the actual
-        // outbound recipient list is assembled.
-        const recipients = allRecipients.filter((r) => r.status !== "SUPPRESSED");
+        const recipients = await repositories.recipients.listByEmailInScope(db, { emailId, tenantId, organizationId });
         if (!recipients.length) {
-            log.warn("worker.all_recipients_suppressed", { attemptNo, attemptId: attempt.id });
+            log.warn("worker.no_recipients", { attemptNo, attemptId: attempt.id });
             return deliveryAttemptService.permanentFailure({
                 attemptId: attempt.id,
                 attemptNo,
                 email,
                 requestId: email.request_id,
                 workerId,
-                error: { message: "all recipients are suppressed" },
+                error: { message: "email has no recipients" },
             });
         }
 

@@ -11,12 +11,11 @@ const { parseEmailAddress } = require("../utils/emailAddress");
 const { validateVariableData } = require("../templates/templateVariables");
 const { hashCanonical } = require("../utils/canonicalJson");
 const { createRepositories } = require("../repositories");
-const { createSuppressionService } = require("./suppression.service");
 const { reserveIdempotencyKey } = require("./idempotencyReservation");
 
 const OPERATION = "test_send";
 
-const createTemplateTestSendService = ({ env, logger, db, repositories = createRepositories(), suppressionService = createSuppressionService({ env, logger, db, repositories }) }) => {
+const createTemplateTestSendService = ({ env, logger, db, repositories = createRepositories() }) => {
     const send = async ({ id, scope, body, requestId }) => {
         const template = await repositories.templates.findByIdInScopeAny(db, { id, tenantId: scope.tenantId, organizationId: scope.organizationId });
         if (!template) throw AppError.notFound("Template not found");
@@ -47,16 +46,6 @@ const createTemplateTestSendService = ({ env, logger, db, repositories = createR
         const parsedRecipient = parseEmailAddress(body.recipient.email);
         if (!parsedRecipient.ok) throw AppError.validation(`recipient.email ${parsedRecipient.reason}`, [{ path: "recipient.email", message: parsedRecipient.reason }]);
         const recipients = [{ type: "TO", email: parsedRecipient.address, normalized: parsedRecipient.normalized, name: body.recipient.name || null }];
-
-        // Suppression check (Phase 13 hardening -- see suppression.service.js's
-        // applySuppressionCheck doc comment): a previous implementation of
-        // this service had NO suppression check at all, letting a
-        // TEST-classified send reach a hard-bounced/complained recipient
-        // directly, contradicting the Phase 10 spec. Test-send always has
-        // exactly one recipient, so a suppressed recipient here always means
-        // the whole request is rejected -- same single-recipient semantics
-        // as a normal send.
-        await suppressionService.applySuppressionCheck({ tenantId: scope.tenantId, organizationId: scope.organizationId, recipients });
 
         const requestHash = hashCanonical({ operation: OPERATION, templateId: id, versionId, data, recipient: recipients[0].normalized });
         const expiresAt = new Date(Date.now() + env.EMAIL_IDEMPOTENCY_TTL_DAYS * 24 * 3600 * 1000);
