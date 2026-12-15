@@ -1,0 +1,64 @@
+# Local dependencies only. The service itself runs natively (node / PM2),
+# matching every Triostack deployment. See docs/docker.md.
+#
+#   docker compose up -d
+#   docker compose ps
+#   docker compose down        # add -v to wipe data
+#
+# Credentials below are development defaults; override with COMPOSE_* variables
+# in .env (this file is read by Compose for ${...} substitution).
+name: asynchronous-email-service
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: aes-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${COMPOSE_POSTGRES_DB:-triostack_email}
+      POSTGRES_USER: ${COMPOSE_POSTGRES_USER:-triostack}
+      POSTGRES_PASSWORD: ${COMPOSE_POSTGRES_PASSWORD:-triostack}
+    ports:
+      - "${COMPOSE_POSTGRES_PORT:-5440}:5432"
+    volumes:
+      - aes_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${COMPOSE_POSTGRES_USER:-triostack} -d ${COMPOSE_POSTGRES_DB:-triostack_email}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: aes-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    ports:
+      - "${COMPOSE_REDIS_PORT:-6390}:6379"
+    volumes:
+      - aes_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: aes-mailpit
+    restart: unless-stopped
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports:
+      - "${COMPOSE_MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${COMPOSE_MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8025/livez"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  aes_pgdata:
+  aes_redisdata:

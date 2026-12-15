@@ -1,0 +1,36 @@
+{
+    "name": "asynchronous-email-service",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Triostack Suite - Asynchronous Email Service. PostgreSQL is the authoritative store (transactional outbox), Redis/BullMQ execute work, providers are pluggable adapters. Phase 1 = runtime foundation only.",
+    "main": "src/server.js",
+    "license": "UNLICENSED",
+    "engines": {
+        "node": ">=20"
+    },
+    "scripts": {
+        "start": "node src/server.js",
+        "dev": "node --watch src/server.js",
+        "test": "node --test --test-concurrency=1 \"tests/unit/**/*.test.js\"",
+        "test:integration": "node --test --test-force-exit --test-concurrency=1 \"tests/integration/**/*.test.js\"",
+        "test:all": "node --test --test-force-exit --test-concurrency=1 \"tests/**/*.test.js\"",
+        "lint": "eslint .",
+        "migrate": "node src/db/migrate.js up",
+        "migrate:status": "node src/db/migrate.js status",
+        "migrate:down": "node src/db/migrate.js down"
+    },
+    "dependencies": {
+        "bullmq": "^5.12.0",
+        "dotenv": "^16.4.5",
+        "express": "^4.19.2",
+        "helmet": "^7.1.0",
+        "ioredis": "^5.4.1",
+        "nodemailer": "^6.10.1",
+        "pg": "^8.12.0",
+        "zod": "^3.23.8"
+    },
+    "devDependencies": {
+        "@eslint/js": "^9.15.0",
+        "eslint": "^9.15.0"
+    }
+}
